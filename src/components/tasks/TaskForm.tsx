@@ -1,0 +1,144 @@
+import { useSQLiteContext } from 'expo-sqlite';
+import React, { useEffect, useState } from 'react';
+import { Switch, View } from 'react-native';
+
+import { Button } from '@/components/ui/Button';
+import { ClockPicker, TimeAllocationPicker } from '@/components/ui/Pickers';
+import { Sheet } from '@/components/ui/Sheet';
+import { TextField } from '@/components/ui/TextField';
+import { Txt } from '@/components/ui/Typography';
+import { createTask, updateTask } from '@/db/repositories/tasks';
+import { ensureNotificationPermission } from '@/services/notifications';
+import { syncTaskReminder } from '@/services/timers';
+import { useTheme } from '@/theme/ThemeProvider';
+import type { DateKey, Task } from '@/types';
+import { combineDateAndTime, formatDayLabel, toTimeString } from '@/utils/dates';
+
+interface TaskFormProps {
+  visible: boolean;
+  onClose: () => void;
+  onSaved: (task: Task | null) => void;
+  date: DateKey;
+  task?: Task | null;
+  /** Pre-fill the title (used when turning a quote into a task). */
+  initialTitle?: string;
+}
+
+export function TaskForm({ visible, onClose, onSaved, date, task, initialTitle }: TaskFormProps) {
+  const db = useSQLiteContext();
+  const theme = useTheme();
+  const [title, setTitle] = useState('');
+  const [notes, setNotes] = useState('');
+  const [allocated, setAllocated] = useState(30 * 60);
+  const [reminderOn, setReminderOn] = useState(false);
+  const [reminderTime, setReminderTime] = useState('09:00');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!visible) return;
+    setError(null);
+    if (task) {
+      setTitle(task.title);
+      setNotes(task.notes ?? '');
+      setAllocated(task.allocated_seconds);
+      if (task.reminder_at) {
+        setReminderOn(true);
+        setReminderTime(toTimeString(new Date(task.reminder_at)));
+      } else {
+        setReminderOn(false);
+        setReminderTime('09:00');
+      }
+    } else {
+      setTitle(initialTitle ?? '');
+      setNotes('');
+      setAllocated(30 * 60);
+      setReminderOn(false);
+      setReminderTime('09:00');
+    }
+  }, [visible, task, initialTitle]);
+
+  const save = async () => {
+    const trimmed = title.trim();
+    if (!trimmed) {
+      setError('Give the task a title.');
+      return;
+    }
+    setSaving(true);
+    try {
+      let reminderAt: string | null = null;
+      if (reminderOn) {
+        const when = combineDateAndTime(date, reminderTime);
+        reminderAt = when.toISOString();
+        await ensureNotificationPermission();
+      }
+      let saved: Task | null;
+      if (task) {
+        await updateTask(db, task.id, {
+          title: trimmed,
+          notes,
+          allocated_seconds: allocated,
+          reminder_at: reminderAt,
+        });
+        await syncTaskReminder(db, task.id);
+        saved = { ...task, title: trimmed, notes, allocated_seconds: allocated, reminder_at: reminderAt };
+      } else {
+        saved = await createTask(db, { date, title: trimmed, notes, allocated_seconds: allocated, reminder_at: reminderAt });
+        await syncTaskReminder(db, saved.id);
+      }
+      onSaved(saved);
+      onClose();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not save the task.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Sheet
+      visible={visible}
+      onClose={onClose}
+      title={task ? 'Edit task' : 'New task'}
+      footer={<Button label={task ? 'Save changes' : 'Add task'} onPress={save} loading={saving} size="lg" fullWidth />}
+    >
+      <Txt variant="label" tone="secondary" style={{ marginTop: -6 }}>
+        {formatDayLabel(date)}
+      </Txt>
+      <TextField label="Title" value={title} onChangeText={setTitle} placeholder="What needs doing?" autoFocus={!task} error={error ?? undefined} returnKeyType="done" />
+      <TextField label="Notes (optional)" value={notes} onChangeText={setNotes} placeholder="Details, links, checklist…" multiline />
+      <View style={{ gap: 10 }}>
+        <Txt variant="label" tone="secondary">
+          Time allocated
+        </Txt>
+        <TimeAllocationPicker seconds={allocated} onChange={setAllocated} />
+        <Txt variant="caption" tone="tertiary" align="center">
+          {allocated === 0
+            ? 'No allocation: the badge runs as an open stopwatch.'
+            : 'Tap the badge to start the countdown. It turns red and tracks excess time when it hits zero.'}
+        </Txt>
+      </View>
+      <View
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          backgroundColor: theme.colors.surface,
+          borderRadius: theme.radius.cardSm,
+          padding: 14,
+          borderWidth: 1,
+          borderColor: theme.colors.border,
+        }}
+      >
+        <View>
+          <Txt variant="bodyStrong">Alarm / reminder</Txt>
+          <Txt variant="caption" tone="tertiary">
+            Local notification on {formatDayLabel(date)}
+          </Txt>
+        </View>
+        <Switch value={reminderOn} onValueChange={setReminderOn} trackColor={{ true: theme.colors.accent, false: theme.colors.border }} thumbColor="#FFFFFF" />
+      </View>
+      {reminderOn ? <ClockPicker value={reminderTime} onChange={setReminderTime} /> : null}
+    </Sheet>
+  );
+}
