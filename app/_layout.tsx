@@ -6,6 +6,7 @@ import React, { useEffect, useRef } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { CelebrationProvider } from '@/components/celebration/CelebrationProvider';
 import { LockScreen, PrivacyCurtain } from '@/components/LockScreen';
 import { DATABASE_NAME, initializeDatabase } from '@/db/client';
 import { getGratitude } from '@/db/repositories/gratitude';
@@ -65,7 +66,9 @@ export default function RootLayout() {
         <AppProvider>
           <ThemeProvider>
             <LockProvider>
-              <RootNavigator />
+              <CelebrationProvider>
+                <RootNavigator />
+              </CelebrationProvider>
             </LockProvider>
           </ThemeProvider>
         </AppProvider>
@@ -104,6 +107,7 @@ function RootNavigator() {
         <Stack.Screen name="journal/[date]" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="day/[date]" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="settings" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="upgrade" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="wrap-up" options={{ presentation: 'modal' }} />
       </Stack>
       {locked || curtain ? (

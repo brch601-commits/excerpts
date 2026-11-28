@@ -2,6 +2,7 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { useCallback, useMemo } from 'react';
 import { Alert } from 'react-native';
 
+import { useCelebration } from '@/components/celebration/CelebrationProvider';
 import type { SheetOption } from '@/components/ui/OptionsSheet';
 import { deleteTask, reorderTasks } from '@/db/repositories/tasks';
 import { hapticWarning } from '@/services/haptics';
@@ -20,6 +21,7 @@ import type { Task } from '@/types';
 export function useTaskActions() {
   const db = useSQLiteContext();
   const { bumpData } = useApp();
+  const { celebrate } = useCelebration();
 
   const toggleTimer = useCallback(
     async (task: Task) => {
@@ -31,10 +33,24 @@ export function useTaskActions() {
 
   const toggleComplete = useCallback(
     async (task: Task) => {
-      await setTaskCompletion(db, task.id, task.is_completed !== 1);
+      const completing = task.is_completed !== 1;
+      const updated = await setTaskCompletion(db, task.id, completing);
       bumpData();
+      if (completing && updated) {
+        celebrate({ task: updated, elapsedSeconds: computeTimerSnapshot(updated).elapsed });
+      }
     },
-    [db, bumpData],
+    [db, bumpData, celebrate],
+  );
+
+  /** "Task completed" from the running-timer banner: stops the timer and celebrates. */
+  const completeNow = useCallback(
+    async (task: Task) => {
+      const updated = await setTaskCompletion(db, task.id, true);
+      bumpData();
+      if (updated) celebrate({ task: updated, elapsedSeconds: computeTimerSnapshot(updated).elapsed });
+    },
+    [db, bumpData, celebrate],
   );
 
   const reset = useCallback(
@@ -123,7 +139,7 @@ export function useTaskActions() {
   );
 
   return useMemo(
-    () => ({ toggleTimer, toggleComplete, reset, switchMode, confirmDelete, move, menuOptions }),
-    [toggleTimer, toggleComplete, reset, switchMode, confirmDelete, move, menuOptions],
+    () => ({ toggleTimer, toggleComplete, completeNow, reset, switchMode, confirmDelete, move, menuOptions }),
+    [toggleTimer, toggleComplete, completeNow, reset, switchMode, confirmDelete, move, menuOptions],
   );
 }

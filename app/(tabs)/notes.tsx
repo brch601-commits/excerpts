@@ -39,7 +39,7 @@ import { useApp } from '@/state/AppProvider';
 import { useTheme } from '@/theme/ThemeProvider';
 import { folderPalette } from '@/theme/tokens';
 import type { Folder, Note } from '@/types';
-import { formatDayLabel, relativeDayLabel } from '@/utils/dates';
+import { formatClock, formatDayLabel, relativeDayLabel } from '@/utils/dates';
 import { truncate } from '@/utils/format';
 
 type Tab = 'notes' | 'checklists' | 'journal';
@@ -270,23 +270,26 @@ export default function NotesScreen() {
             <EmptyState icon="book-open" title="Your timeline starts today" body="Write a few lines, record how the day felt, add a photo. Your three gratitudes appear here too." />
           ) : (
             <View style={{ gap: 8 }}>
-              {(data?.timeline ?? []).map((entry) => (
-                <Card key={entry.id} padding={14} radius={theme.radius.cardSm} onPress={() => router.push(`/journal/${entry.date}`)}>
+              {(data?.timeline ?? []).map((day) => (
+                <Card key={day.date} padding={14} radius={theme.radius.cardSm} onPress={() => router.push(`/journal/${day.date}`)}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <Txt variant="bodyStrong">{relativeDayLabel(entry.date, today)}</Txt>
+                    <Txt variant="bodyStrong">{relativeDayLabel(day.date, today)}</Txt>
                     <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-                      {entry.audio_count > 0 ? <Feather name="mic" size={13} color={theme.colors.textTertiary} /> : null}
-                      {entry.image_count > 0 ? <Feather name="image" size={13} color={theme.colors.textTertiary} /> : null}
-                      {entry.has_gratitude ? <Feather name="star" size={13} color={theme.colors.warning} /> : null}
+                      <Txt variant="caption" tone="tertiary">
+                        {day.entry_count} {day.entry_count === 1 ? 'entry' : 'entries'} · last {formatClock(day.last_at)}
+                      </Txt>
+                      {day.audio_count > 0 ? <Feather name="mic" size={13} color={theme.colors.textTertiary} /> : null}
+                      {day.image_count > 0 ? <Feather name="image" size={13} color={theme.colors.textTertiary} /> : null}
+                      {day.has_gratitude ? <Feather name="star" size={13} color={theme.colors.warning} /> : null}
                     </View>
                   </View>
-                  {entry.text_content.trim() ? (
+                  {day.first_text.trim() ? (
                     <Txt variant="label" tone="secondary" numberOfLines={3} style={{ marginTop: 4 }}>
-                      {entry.text_content.trim()}
+                      {day.first_text.trim()}
                     </Txt>
                   ) : (
                     <Txt variant="caption" tone="tertiary" style={{ marginTop: 4 }}>
-                      {entry.media_count} attachment{entry.media_count === 1 ? '' : 's'}
+                      Voice and photo entries
                     </Txt>
                   )}
                 </Card>

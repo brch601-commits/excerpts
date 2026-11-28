@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { View } from 'react-native';
 
 import { MonthCalendar, WeekStrip, type DaySuccess } from '@/components/calendar/MonthCalendar';
+import { RunningTaskBanner } from '@/components/tasks/RunningTaskBanner';
 import { TaskDetailSheet } from '@/components/tasks/TaskDetailSheet';
 import { TaskForm } from '@/components/tasks/TaskForm';
 import { TaskRow } from '@/components/tasks/TaskRow';
@@ -14,7 +15,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { OptionsSheet } from '@/components/ui/OptionsSheet';
 import { Screen } from '@/components/ui/Screen';
 import { Txt } from '@/components/ui/Typography';
-import { completionByDateRange, listTasksForDate } from '@/db/repositories/tasks';
+import { completionByDateRange, getRunningTask, listTasksForDate } from '@/db/repositories/tasks';
 import { useAsyncData } from '@/hooks/useAsyncData';
 import { useTaskActions } from '@/hooks/useTaskActions';
 import { useTicker } from '@/hooks/useTicker';
@@ -62,14 +63,19 @@ export default function CalendarScreen() {
   }, [mode, selected, monthKey]);
 
   const { data } = useAsyncData(async () => {
-    const [tasks, completion] = await Promise.all([listTasksForDate(db, selected), completionByDateRange(db, range.from, range.to)]);
+    const [tasks, completion, runningTask] = await Promise.all([
+      listTasksForDate(db, selected),
+      completionByDateRange(db, range.from, range.to),
+      getRunningTask(db),
+    ]);
     const successByDate = new Map<DateKey, DaySuccess>();
     completion.forEach((r) => successByDate.set(r.date, { total: r.total, completed: r.completed }));
-    return { tasks, successByDate };
+    return { tasks, successByDate, runningTask };
   }, [selected, range.from, range.to]);
 
   const tasks = data?.tasks ?? [];
-  const running = tasks.some((t) => t.active_timer_started_at !== null);
+  const runningTask = data?.runningTask ?? null;
+  const running = runningTask !== null;
   const now = useTicker(running);
   useTimerAlerts(tasks, now);
   const detail = detailId === null ? null : tasks.find((t) => t.id === detailId) ?? null;
@@ -95,6 +101,10 @@ export default function CalendarScreen() {
         </View>
         <IconButton icon="calendar" onPress={() => { selectDate(today); setMonthKey(startOfMonth(today)); }} accessibilityLabel="Jump to today" />
       </View>
+
+      {runningTask ? (
+        <RunningTaskBanner task={runningTask} now={now} onPause={() => actions.toggleTimer(runningTask)} onComplete={() => actions.completeNow(runningTask)} />
+      ) : null}
 
       <Segmented
         options={[

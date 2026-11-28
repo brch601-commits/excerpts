@@ -7,6 +7,7 @@ import { MetricCard } from '@/components/dashboard/MetricCard';
 import { QuickActions } from '@/components/dashboard/QuickActions';
 import { QuoteCard } from '@/components/dashboard/QuoteCard';
 import { newBlock } from '@/components/editor/BlockEditor';
+import { RunningTaskBanner } from '@/components/tasks/RunningTaskBanner';
 import { TaskDetailSheet } from '@/components/tasks/TaskDetailSheet';
 import { TaskForm } from '@/components/tasks/TaskForm';
 import { TaskRow } from '@/components/tasks/TaskRow';
@@ -17,7 +18,7 @@ import { OptionsSheet } from '@/components/ui/OptionsSheet';
 import { Screen } from '@/components/ui/Screen';
 import { Txt } from '@/components/ui/Typography';
 import { gratitudeByDateRange } from '@/db/repositories/gratitude';
-import { getJournalEntry, saveJournalText } from '@/db/repositories/journal';
+import { addEntry } from '@/db/repositories/journal';
 import { createNote } from '@/db/repositories/notes';
 import { listTasksForDate } from '@/db/repositories/tasks';
 import { useAsyncData } from '@/hooks/useAsyncData';
@@ -81,10 +82,7 @@ export default function HomeScreen() {
 
   const saveQuoteToJournal = async () => {
     if (!data?.quote) return;
-    const existing = await getJournalEntry(db, today);
-    const line = `“${data.quote.text}” — ${data.quote.author}`;
-    const text = existing?.text_content?.trim() ? `${existing.text_content.trimEnd()}\n\n${line}` : line;
-    await saveJournalText(db, today, text);
+    await addEntry(db, today, `“${data.quote.text}” — ${data.quote.author}`);
     bumpData();
     router.push(`/journal/${today}`);
   };
@@ -146,6 +144,8 @@ export default function HomeScreen() {
           onPress={() => router.push({ pathname: '/wrap-up', params: { date: today } })}
         />
       </View>
+
+      {running ? <RunningTaskBanner task={running} now={now} onPause={() => actions.toggleTimer(running)} onComplete={() => actions.completeNow(running)} /> : null}
 
       <QuoteCard quote={data?.quote ?? null} onSaveToNote={saveQuoteToNote} onSaveToJournal={saveQuoteToJournal} />
 

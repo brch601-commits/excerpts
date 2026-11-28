@@ -54,6 +54,19 @@ const secure = {};
 mocks['expo-secure-store'] = { WHEN_UNLOCKED_THIS_DEVICE_ONLY: 1, async setItemAsync(k, v) { secure[k] = v; }, async getItemAsync(k) { return secure[k] ?? null; } };
 mocks['expo-intent-launcher'] = { ActivityAction: { SECURITY_SETTINGS: 'x' }, async startActivityAsync() {} };
 mocks['expo-image-picker'] = {};
+const nodeCrypto = require('crypto');
+mocks['expo-crypto'] = { CryptoDigestAlgorithm: { SHA256: 'SHA-256' }, async digestStringAsync(_alg, data) { return nodeCrypto.createHash('sha256').update(data).digest('hex'); } };
+mocks['expo-document-picker'] = { async getDocumentAsync() { return { canceled: true, assets: null }; } };
+mocks['expo-mail-composer'] = { MailComposerStatus: { SENT: 'sent', SAVED: 'saved', CANCELLED: 'cancelled' }, async isAvailableAsync() { return false; }, async composeAsync() { return { status: 'cancelled' }; } };
+mocks['expo-sharing'] = { async isAvailableAsync() { return false; }, async shareAsync() {} };
+// Minimal stand-in for fflate: a JSON "store" archive is enough to exercise our own logic.
+const enc = new TextEncoder(); const dec = new TextDecoder();
+mocks['fflate'] = {
+  strToU8: (s) => enc.encode(s),
+  strFromU8: (u) => dec.decode(u),
+  zipSync: (files) => { const obj = {}; for (const [k, v] of Object.entries(files)) obj[k] = Buffer.from(v).toString('base64'); return Uint8Array.from([0x50, 0x4b, 0x03, 0x04, ...enc.encode(JSON.stringify(obj))]); },
+  unzipSync: (bytes) => { const obj = JSON.parse(dec.decode(bytes.slice(4))); const out = {}; for (const [k, v] of Object.entries(obj)) out[k] = new Uint8Array(Buffer.from(v, 'base64')); return out; },
+};
 
 // in-memory file system for expo-file-system
 const fs = { dirs: new Set(['doc:/']), files: new Map() };
@@ -63,6 +76,7 @@ class Directory {
   get exists() { return fs.dirs.has(this.uri); }
   get name() { return this.uri.split('/').filter(Boolean).pop(); }
   get size() { let s = 0; fs.files.forEach((v, k) => { if (k.startsWith(this.uri)) s += v.length; }); return s; }
+  get parentDirectory() { return new Directory(path.dirname(this.uri)); }
   create() { fs.dirs.add(this.uri); }
   delete() { fs.dirs.delete(this.uri); }
   list() { const out = []; fs.files.forEach((_, k) => { if (path.dirname(k) === this.uri) out.push(new File(k)); }); return out; }
@@ -72,6 +86,10 @@ class File {
   get exists() { return fs.files.has(this.uri); }
   get name() { return path.basename(this.uri); }
   delete() { fs.files.delete(this.uri); }
+  write(content) { fs.files.set(this.uri, typeof content === 'string' ? content : new Uint8Array(content)); }
+  textSync() { const v = fs.files.get(this.uri); return typeof v === 'string' ? v : dec.decode(v); }
+  async text() { return this.textSync(); }
+  async bytes() { const v = fs.files.get(this.uri); return typeof v === 'string' ? enc.encode(v) : v; }
   async copy(dest) { fs.files.set(dest.uri, fs.files.get(this.uri)); }
   async move(dest) { fs.files.set(dest.uri, fs.files.get(this.uri)); fs.files.delete(this.uri); }
 }

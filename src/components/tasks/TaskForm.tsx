@@ -133,12 +133,22 @@ export function TaskForm({ visible, onClose, onSaved, date, task, initialTitle }
         <View>
           <Txt variant="bodyStrong">Alarm / reminder</Txt>
           <Txt variant="caption" tone="tertiary">
-            Local notification on {formatDayLabel(date)}
+            Rings at an exact time on {formatDayLabel(date)}
           </Txt>
         </View>
         <Switch value={reminderOn} onValueChange={setReminderOn} trackColor={{ true: theme.colors.accent, false: theme.colors.border }} thumbColor="#FFFFFF" />
       </View>
-      {reminderOn ? <ClockPicker value={reminderTime} onChange={setReminderTime} /> : null}
+      {reminderOn ? (
+        <ClockPicker
+          value={reminderTime}
+          onChange={setReminderTime}
+          caption={(t) =>
+            combineDateAndTime(date, reminderTime).getTime() <= Date.now()
+              ? `${t} on ${formatDayLabel(date)} has already passed — the alarm will not ring`
+              : `Alarm rings at ${t} on ${formatDayLabel(date)}`
+          }
+        />
+      ) : null}
     </Sheet>
   );
 }

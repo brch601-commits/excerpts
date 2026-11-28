@@ -124,7 +124,7 @@ versions append migrations and bump `PRAGMA user_version`.
 | `folders` | `name`, `color` |
 | `notes` | `folder_id` FK (set null), `kind` (`note` \| `checklist`), `title`, `content_json` (block array), `plain_text_preview`, timestamps |
 | `note_attachments` | `note_id` FK (cascade), `type` audio/image, `local_uri` (relative), `duration_seconds` |
-| `journal_entries` | `date` unique (indexed), `text_content`, timestamps |
+| `journal_entries` | `date` (indexed, many per day), `text_content`, `created_at` (entry timestamp), `updated_at` |
 | `journal_media` | `journal_entry_id` FK (cascade), `type`, `local_uri`, `duration_seconds` |
 | `daily_budgets` | `date` PK, `budget_amount`, `currency_code` |
 | `expenses` | `date` (indexed), `amount`, `description`, `category`, `created_at` |
@@ -191,6 +191,24 @@ handler in release builds: the error is written to `<documents>/last-error.txt`
 (shown under Settings → About → Last error, with Copy), an alert is shown, and
 the app keeps running. Render errors are caught by the root `ErrorBoundary`
 with a "Try again" button.
+
+**Journal entries.** Any number of entries per day (migration v3 rebuilds
+`journal_entries` without the UNIQUE(date) constraint). Each entry keeps its
+own `created_at` timestamp, is saved with an explicit Save button, can be
+edited, and owns its recordings and photos.
+
+**Task completion.** While a timer runs, a banner on Home and Calendar shows
+the live countdown with Pause and **Task completed** (finish before the time
+is up). Completing a task — from the banner or the checkbox — opens the
+"Well done, {name}!" pop-up with confetti and the time-vs-allocation result.
+
+**Cloud backup (paid plan).** `app/upgrade.tsx`. The plan is unlocked with an
+activation code (`npm run make-code`, see BUILD-APK.md) and is priced in
+`src/config/premium.json` ($5 per 3 months by default). "Back up now" zips the
+whole database plus every recording and photo (`src/services/backup.ts`,
+`fflate`) and hands the file to the phone's mail app addressed to the user's
+Gmail — Excerpts still never opens a network connection. "Restore from a
+backup file" imports such a zip on any phone.
 
 **Empty states / division by zero.** `safePercent()` returns `null` when the
 denominator is zero; rings render an empty track and labels show "—".

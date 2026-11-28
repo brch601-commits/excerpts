@@ -174,6 +174,11 @@ export interface AppSettings {
   haptics_enabled: boolean;
   timer_sound_enabled: boolean;
   block_screenshots: boolean;
+  backup_email: string;
+  premium_until: DateKey; // '' => never activated
+  premium_code: string;
+  last_backup_at: string; // ISO datetime or ''
+  upsell_shown_date: DateKey;
 }
 
 export interface DayStats {

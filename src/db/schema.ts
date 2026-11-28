@@ -172,6 +172,35 @@ export const MIGRATIONS: Migration[] = [
       `INSERT OR IGNORE INTO app_settings (key, value) VALUES ('block_screenshots', '1');`,
     ],
   },
+  {
+    version: 3,
+    statements: [
+      // The journal moves from one row per day to any number of timestamped
+      // entries per day: rebuild the table without the UNIQUE(date) constraint.
+      // (initializeDatabase runs migrations with foreign keys OFF so the DROP
+      // does not cascade into journal_media.)
+      `CREATE TABLE journal_entries_v3 (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        date TEXT NOT NULL,
+        text_content TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );`,
+      `INSERT INTO journal_entries_v3 (id, date, text_content, created_at, updated_at)
+        SELECT id, date, text_content, created_at, updated_at FROM journal_entries;`,
+      `DROP TABLE journal_entries;`,
+      `ALTER TABLE journal_entries_v3 RENAME TO journal_entries;`,
+      `CREATE INDEX IF NOT EXISTS idx_journal_entries_date ON journal_entries(date);`,
+      `CREATE INDEX IF NOT EXISTS idx_journal_entries_day_time ON journal_entries(date, created_at);`,
+      // Cloud backup (via the phone's mail app) and the paid plan.
+      `INSERT OR IGNORE INTO app_settings (key, value) VALUES
+        ('backup_email', ''),
+        ('premium_until', ''),
+        ('premium_code', ''),
+        ('last_backup_at', ''),
+        ('upsell_shown_date', '');`,
+    ],
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

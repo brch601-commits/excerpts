@@ -1,5 +1,6 @@
 const assert = require('assert');
 const H = require('./harness');
+const dec = new TextDecoder();
 
 const { initializeDatabase } = require('@/db/client');
 const { CURRENT_SCHEMA_VERSION } = require('@/db/schema');
@@ -330,16 +331,109 @@ async function test(name, fn) {
     assert.strictEqual((await db.getFirstAsync('SELECT COUNT(*) AS n FROM note_attachments')).n, 0);
     assert.strictEqual(att.id > 0, true);
 
-    // journal
-    await journalRepo.saveJournalText(db, today, 'Good day');
-    const entry = await journalRepo.getOrCreateJournalEntry(db, today);
-    assert.strictEqual(entry.text_content, 'Good day');
+    // journal: several timestamped entries per day
+    H.clock.set(Date.parse('2026-11-27T08:00:00Z'));
+    const e1 = await journalRepo.addEntry(db, today, 'Morning pages');
+    H.clock.advance(3 * 3600 * 1000);
+    const e2 = await journalRepo.addEntry(db, today, 'Lunch thought');
+    assert.notStrictEqual(e1.created_at, e2.created_at);
+    const list = await journalRepo.listEntriesForDate(db, today);
+    assert.deepStrictEqual(list.map((e) => e.text_content), ['Morning pages', 'Lunch thought']);
+    await journalRepo.updateEntryText(db, e2.id, 'Lunch thought (edited)');
+    assert.strictEqual((await journalRepo.getEntry(db, e2.id)).text_content, 'Lunch thought (edited)');
     H.fs.files.set('cache:/pic.jpg', 'img');
     const img = await media.importImage('cache:/pic.jpg');
-    await journalRepo.addJournalMedia(db, { journal_entry_id: entry.id, type: 'image', local_uri: img, duration_seconds: null });
+    await journalRepo.addJournalMedia(db, { journal_entry_id: e1.id, type: 'image', local_uri: img, duration_seconds: null });
+    const byEntry = await journalRepo.listJournalMediaForDate(db, today);
+    assert.strictEqual(byEntry.get(e1.id).length, 1); assert.strictEqual(byEntry.get(e2.id), undefined);
     const timeline = await journalRepo.listJournalTimeline(db);
-    assert.strictEqual(timeline.length, 1); assert.strictEqual(timeline[0].image_count, 1); assert.strictEqual(timeline[0].has_gratitude, 1);
+    assert.strictEqual(timeline.length, 1);
+    assert.strictEqual(timeline[0].entry_count, 2); assert.strictEqual(timeline[0].image_count, 1);
+    assert.strictEqual(timeline[0].first_text, 'Morning pages'); assert.strictEqual(timeline[0].has_gratitude, 1);
     assert.strictEqual((await notesRepo.allReferencedMediaPaths(db)).has(img), true);
+    await journalRepo.deleteEntry(db, e1.id);
+    assert.strictEqual((await db.getFirstAsync('SELECT COUNT(*) AS n FROM journal_media')).n, 0, 'media cascades with its entry');
+    assert.strictEqual((await journalRepo.listEntriesForDate(db, today)).length, 1);
+  });
+
+  await test('migration v3 keeps journal media when rebuilding the journal table', async () => {
+    const old = H.openDb();
+    const { MIGRATIONS } = require('@/db/schema');
+    for (const m of MIGRATIONS.slice(0, 2)) for (const st of m.statements) await old.execAsync(st);
+    await old.execAsync('PRAGMA user_version = 2');
+    await old.execAsync('PRAGMA foreign_keys = ON');
+    await old.runAsync("INSERT INTO journal_entries (date, text_content, created_at, updated_at) VALUES ('2026-01-01', 'old', 'a', 'a')");
+    await old.runAsync("INSERT INTO journal_media (journal_entry_id, type, local_uri, created_at) VALUES (1, 'image', 'media/images/x.jpg', 'a')");
+    await initializeDatabase(old);
+    assert.strictEqual((await old.getFirstAsync('SELECT COUNT(*) AS n FROM journal_media')).n, 1, 'DROP TABLE must not cascade');
+    await old.runAsync("INSERT INTO journal_entries (date, text_content, created_at, updated_at) VALUES ('2026-01-01', 'second same day', 'b', 'b')");
+    assert.strictEqual((await old.getFirstAsync("SELECT COUNT(*) AS n FROM journal_entries WHERE date = '2026-01-01'")).n, 2);
+    assert.strictEqual((await old.getFirstAsync('PRAGMA foreign_keys')).foreign_keys, 1, 'FK enforcement restored after migrating');
+  });
+
+  await test('activation codes: generator script and in-app validator agree', async () => {
+    const premium = require('@/services/premium');
+    const { execFileSync } = require('child_process');
+    const out = execFileSync('node', [require('path').join(__dirname, '..', 'tools', 'make-activation-code.js'), '2027-02-28']).toString();
+    const code = out.split('\n')[0].trim();
+    assert.ok(/^EXC-20270228-[A-Z0-9]{4}-[A-F0-9]{8}$/.test(code), code);
+    const ok = await premium.checkActivationCode(code.toLowerCase(), '2026-11-28');
+    assert.deepStrictEqual(ok, { ok: true, expires: '2027-02-28' });
+    assert.deepStrictEqual(await premium.checkActivationCode(code, '2027-03-01'), { ok: false, reason: 'expired' });
+    assert.deepStrictEqual(await premium.checkActivationCode(code.replace(/.$/, (c) => (c === 'A' ? 'B' : 'A')), '2026-11-28'), { ok: false, reason: 'signature' });
+    assert.deepStrictEqual(await premium.checkActivationCode('hello', '2026-11-28'), { ok: false, reason: 'format' });
+    assert.strictEqual(premium.isPremiumActive({ premium_until: '2027-02-28' }, '2026-11-28'), true);
+    assert.strictEqual(premium.isPremiumActive({ premium_until: '' }, '2026-11-28'), false);
+    assert.strictEqual(premium.formatCodeForDisplay(code.toLowerCase()), code);
+  });
+
+  await test('backup: zip export → restore round trip', async () => {
+    const backup = require('@/services/backup');
+    // one real media file so the zip carries bytes, not just rows
+    H.fs.files.set('cache:/voice.m4a', 'audio-bytes');
+    const rec = await media.importRecording('cache:/voice.m4a');
+    const holder = await notesRepo.createNote(db, { folder_id: null, title: 'with clip' });
+    await notesRepo.addNoteAttachment(db, { note_id: holder.id, type: 'audio', local_uri: rec, duration_seconds: 3 });
+    const before = {
+      tasks: (await db.getAllAsync('SELECT * FROM tasks ORDER BY id')),
+      notes: (await db.getAllAsync('SELECT * FROM notes ORDER BY id')),
+      expenses: (await db.getAllAsync('SELECT * FROM expenses ORDER BY id')),
+      gratitude: (await db.getAllAsync('SELECT * FROM daily_gratitude ORDER BY id')),
+      journal: (await db.getAllAsync('SELECT * FROM journal_entries ORDER BY id')),
+      settings: (await settingsRepo.loadSettings(db)),
+    };
+    const file = await backup.buildBackupZip(db, '1.2.0', true);
+    assert.ok(file.uri.endsWith('.zip') && file.bytes > 0);
+    const payload = await backup.readBackup(file.uri);
+    assert.strictEqual(payload.manifest.format, 'excerpts-backup');
+    assert.strictEqual(payload.manifest.tables.tasks.length, before.tasks.length);
+
+    // wipe + restore into a fresh database
+    const fresh = H.openDb();
+    await initializeDatabase(fresh);
+    const summary = await backup.restoreBackup(fresh, payload);
+    assert.strictEqual(summary.tasks, before.tasks.length);
+    assert.strictEqual(summary.journalEntries, before.journal.length);
+    const after = {
+      tasks: (await fresh.getAllAsync('SELECT * FROM tasks ORDER BY id')),
+      notes: (await fresh.getAllAsync('SELECT * FROM notes ORDER BY id')),
+      expenses: (await fresh.getAllAsync('SELECT * FROM expenses ORDER BY id')),
+      gratitude: (await fresh.getAllAsync('SELECT * FROM daily_gratitude ORDER BY id')),
+      journal: (await fresh.getAllAsync('SELECT * FROM journal_entries ORDER BY id')),
+      settings: (await settingsRepo.loadSettings(fresh)),
+    };
+    const strip = (rows) => rows.map((r) => { const c = { ...r }; delete c.notification_id; delete c.timer_notification_id; delete c.active_timer_started_at; delete c.updated_at; return c; });
+    assert.deepStrictEqual(strip(after.tasks), strip(before.tasks));
+    assert.deepStrictEqual(after.notes, before.notes);
+    assert.deepStrictEqual(after.expenses, before.expenses);
+    assert.deepStrictEqual(after.gratitude, before.gratitude);
+    assert.deepStrictEqual(after.journal, before.journal);
+    assert.strictEqual(after.settings.success_threshold, before.settings.success_threshold);
+    assert.strictEqual(after.settings.currency_code, before.settings.currency_code);
+    assert.strictEqual((await profile.getProfile(fresh)).display_name, 'Ada');
+    assert.ok(summary.mediaFiles >= 1, 'media files travel with the backup');
+    assert.strictEqual(H.fs.files.get(`doc:/${rec}`) instanceof Uint8Array ? dec.decode(H.fs.files.get(`doc:/${rec}`)) : H.fs.files.get(`doc:/${rec}`), 'audio-bytes');
+    assert.deepStrictEqual(await notesRepo.listNoteAttachments(fresh, holder.id).then((a) => a.map((x) => x.local_uri)), [rec]);
   });
 
   await test('checklists: kind column, progress helper, separate listing', async () => {
@@ -358,7 +452,9 @@ async function test(name, fn) {
     const progress = notesRepo.checklistProgress(notesRepo.parseBlocks(list.content_json));
     assert.deepStrictEqual({ total: progress.total, done: progress.done, open: progress.open.map((b) => b.text) }, { total: 2, done: 1, open: ['Eggs'] });
     const counts = await notesRepo.countNotesPerFolder(db);
-    assert.strictEqual(counts.get(null), 1, 'folder counts cover notes, not checklists');
+    const expectedUncategorized = (await db.getFirstAsync("SELECT COUNT(*) AS n FROM notes WHERE kind = 'note' AND folder_id IS NULL")).n;
+    assert.strictEqual(counts.get(null), expectedUncategorized, 'folder counts cover notes, not checklists');
+    assert.ok(expectedUncategorized >= 1);
     assert.strictEqual((await notesRepo.listNotes(db, { kind: 'all' }, 'grocer', 'checklist')).length, 1);
     await settingsRepo.saveSettings(db, { block_screenshots: false });
     assert.strictEqual((await settingsRepo.loadSettings(db)).block_screenshots, false);

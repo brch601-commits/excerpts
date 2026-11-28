@@ -16,6 +16,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   haptics_enabled: true,
   timer_sound_enabled: true,
   block_screenshots: true,
+  backup_email: '',
+  premium_until: '',
+  premium_code: '',
+  last_backup_at: '',
+  upsell_shown_date: '',
 };
 
 type SettingKey = keyof AppSettings;

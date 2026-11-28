@@ -15,6 +15,7 @@ import { TextField } from '@/components/ui/TextField';
 import { Txt } from '@/components/ui/Typography';
 import { setDisplayName } from '@/db/repositories/profile';
 import { clearErrorLog, readErrorLog } from '@/services/crashLog';
+import { PREMIUM, isPremiumActive } from '@/services/premium';
 import { remainingInCycle } from '@/services/quoteRotation';
 import { mediaSizeBytes } from '@/services/media';
 import { ensureExactAlarmPermission, ensureNotificationPermission, getNotificationPermissionStatus } from '@/services/notifications';
@@ -29,7 +30,7 @@ export default function SettingsScreen() {
   const theme = useTheme();
   const router = useRouter();
   const db = useSQLiteContext();
-  const { profile, settings, updateSettings, refreshProfile } = useApp();
+  const { profile, settings, today, updateSettings, refreshProfile } = useApp();
   const { lockNow } = useLock();
 
   const [name, setName] = useState(profile?.display_name ?? '');
@@ -134,7 +135,7 @@ export default function SettingsScreen() {
         'End of day',
         <View style={{ gap: 8 }}>
           {row('Reflection prompt', `A local notification and the wrap-up screen at ${format12h(settings.end_of_day_time)}`, null)}
-          <ClockPicker value={settings.end_of_day_time} onChange={(v) => updateSettings({ end_of_day_time: v })} />
+          <ClockPicker value={settings.end_of_day_time} onChange={(v) => updateSettings({ end_of_day_time: v })} caption={(t) => `Prompt every evening at ${t}`} />
           {row(
             'Notifications',
             notifGranted === null ? 'Checking…' : notifGranted ? 'Allowed. Task alarms, timer alerts and the evening prompt are on.' : 'Not allowed yet. Timers still count in-app; alerts need permission.',
@@ -165,6 +166,19 @@ export default function SettingsScreen() {
                 />,
               )
             : null}
+        </View>,
+      )}
+
+      {section(
+        'Cloud backup',
+        <View>
+          {row(
+            isPremiumActive(settings, today) ? 'Cloud backup is active' : `Cloud backup · ${PREMIUM.priceLabel}`,
+            isPremiumActive(settings, today)
+              ? `Until ${settings.premium_until}${settings.last_backup_at ? ` · last backup ${settings.last_backup_at.slice(0, 10)}` : ' · no backup yet'}`
+              : 'Email a full backup (data, recordings, photos) to your Gmail and restore it on any phone.',
+            <Button label={isPremiumActive(settings, today) ? 'Open' : 'Upgrade'} size="sm" variant={isPremiumActive(settings, today) ? 'secondary' : 'primary'} onPress={() => router.push('/upgrade')} />,
+          )}
         </View>,
       )}
 
