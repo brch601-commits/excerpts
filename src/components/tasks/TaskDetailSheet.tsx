@@ -20,12 +20,13 @@ interface TaskDetailSheetProps {
   onClose: () => void;
   onEdit: () => void;
   onToggleTimer: () => void;
+  onComplete: () => void;
   onReset: () => void;
   onSwitchMode: () => void;
   onDelete: () => void;
 }
 
-export function TaskDetailSheet({ task, now, onClose, onEdit, onToggleTimer, onReset, onSwitchMode, onDelete }: TaskDetailSheetProps) {
+export function TaskDetailSheet({ task, now, onClose, onEdit, onToggleTimer, onComplete, onReset, onSwitchMode, onDelete }: TaskDetailSheetProps) {
   const db = useSQLiteContext();
   const theme = useTheme();
   const [logs, setLogs] = useState<TaskTimeLog[]>([]);
@@ -98,7 +99,8 @@ export function TaskDetailSheet({ task, now, onClose, onEdit, onToggleTimer, onR
         </View>
         {!done ? (
           <View style={{ flexDirection: 'row', gap: 8, marginTop: 14, flexWrap: 'wrap' }}>
-            <Button label={snap.running ? 'Pause' : snap.started ? 'Resume' : 'Start'} icon={snap.running ? 'pause' : 'play'} size="sm" onPress={onToggleTimer} />
+            <Button label="Task completed" icon="check" size="sm" onPress={onComplete} />
+            <Button label={snap.running ? 'Pause' : snap.started ? 'Resume' : 'Start'} icon={snap.running ? 'pause' : 'play'} size="sm" variant="secondary" onPress={onToggleTimer} />
             {task.allocated_seconds > 0 ? (
               <Button label={snap.mode === 'countdown' ? 'Use stopwatch' : 'Use countdown'} icon="refresh-cw" size="sm" variant="ghost" onPress={onSwitchMode} />
             ) : null}

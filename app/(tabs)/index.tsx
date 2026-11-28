@@ -235,6 +235,7 @@ export default function HomeScreen() {
                 now={now}
                 onToggleComplete={() => actions.toggleComplete(task)}
                 onToggleTimer={() => actions.toggleTimer(task)}
+                onComplete={() => actions.completeNow(task)}
                 onOpenMenu={() => setMenuTask(task)}
                 onPress={() => setDetailId(task.id)}
               />
@@ -255,6 +256,7 @@ export default function HomeScreen() {
         onClose={() => setDetailId(null)}
         onEdit={() => { if (detail) { setEditing(detail); setDetailId(null); setFormOpen(true); } }}
         onToggleTimer={() => detail && actions.toggleTimer(detail)}
+        onComplete={() => { if (detail) { setDetailId(null); actions.completeNow(detail); } }}
         onReset={() => detail && actions.reset(detail)}
         onSwitchMode={() => detail && actions.switchMode(detail)}
         onDelete={() => detail && actions.confirmDelete(detail, () => setDetailId(null))}

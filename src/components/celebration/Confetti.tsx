@@ -15,7 +15,7 @@ interface Piece {
 }
 
 /** Lightweight confetti burst drawn with Animated (no native dependency). */
-export function Confetti({ count = 44, onDone }: { count?: number; onDone?: () => void }) {
+export function Confetti({ count = 70, onDone }: { count?: number; onDone?: () => void }) {
   const { width, height } = useWindowDimensions();
   const progress = useRef(new Animated.Value(0)).current;
 
