@@ -73,9 +73,12 @@ export interface NoteBlock {
   checked?: boolean;
 }
 
+export type NoteKind = 'note' | 'checklist';
+
 export interface Note {
   id: number;
   folder_id: number | null;
+  kind: NoteKind;
   title: string;
   content_json: string;
   plain_text_preview: string;
@@ -170,6 +173,7 @@ export interface AppSettings {
   eod_prompted_date: DateKey; // last date the wrap-up modal auto-opened
   haptics_enabled: boolean;
   timer_sound_enabled: boolean;
+  block_screenshots: boolean;
 }
 
 export interface DayStats {

@@ -1,7 +1,7 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { nowIso } from '@/db/client';
-import type { Folder, MediaType, Note, NoteAttachment, NoteBlock } from '@/types';
+import type { Folder, MediaType, Note, NoteAttachment, NoteBlock, NoteKind } from '@/types';
 
 /* ----------------------------- Folders ----------------------------- */
 
@@ -39,9 +39,10 @@ export async function deleteFolder(db: SQLiteDatabase, id: number): Promise<void
   await db.runAsync('DELETE FROM folders WHERE id = ?', [id]);
 }
 
-export async function countNotesPerFolder(db: SQLiteDatabase): Promise<Map<number | null, number>> {
+export async function countNotesPerFolder(db: SQLiteDatabase, kind: NoteKind = 'note'): Promise<Map<number | null, number>> {
   const rows = await db.getAllAsync<{ folder_id: number | null; n: number }>(
-    'SELECT folder_id, COUNT(*) AS n FROM notes GROUP BY folder_id',
+    'SELECT folder_id, COUNT(*) AS n FROM notes WHERE kind = ? GROUP BY folder_id',
+    [kind],
   );
   return new Map(rows.map((r) => [r.folder_id, r.n]));
 }
@@ -50,9 +51,14 @@ export async function countNotesPerFolder(db: SQLiteDatabase): Promise<Map<numbe
 
 export type NotesFilter = { kind: 'all' } | { kind: 'uncategorized' } | { kind: 'folder'; id: number };
 
-export async function listNotes(db: SQLiteDatabase, filter: NotesFilter, query = ''): Promise<Note[]> {
-  const where: string[] = [];
-  const params: (string | number)[] = [];
+export async function listNotes(
+  db: SQLiteDatabase,
+  filter: NotesFilter,
+  query = '',
+  kind: NoteKind = 'note',
+): Promise<Note[]> {
+  const where: string[] = ['kind = ?'];
+  const params: (string | number)[] = [kind];
   if (filter.kind === 'uncategorized') where.push('folder_id IS NULL');
   if (filter.kind === 'folder') {
     where.push('folder_id = ?');
@@ -81,14 +87,14 @@ export function blocksToPreview(blocks: NoteBlock[]): string {
 
 export async function createNote(
   db: SQLiteDatabase,
-  input: { folder_id: number | null; title?: string; blocks?: NoteBlock[] },
+  input: { folder_id: number | null; title?: string; blocks?: NoteBlock[]; kind?: NoteKind },
 ): Promise<Note> {
   const ts = nowIso();
   const blocks = input.blocks ?? [];
   const result = await db.runAsync(
-    `INSERT INTO notes (folder_id, title, content_json, plain_text_preview, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?)`,
-    [input.folder_id, input.title ?? '', JSON.stringify(blocks), blocksToPreview(blocks), ts, ts],
+    `INSERT INTO notes (folder_id, kind, title, content_json, plain_text_preview, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [input.folder_id, input.kind ?? 'note', input.title ?? '', JSON.stringify(blocks), blocksToPreview(blocks), ts, ts],
   );
   const note = await getNote(db, result.lastInsertRowId);
   if (!note) throw new Error('Note insert failed');
@@ -117,6 +123,13 @@ export async function moveNote(db: SQLiteDatabase, id: number, folderId: number 
 
 export async function deleteNote(db: SQLiteDatabase, id: number): Promise<void> {
   await db.runAsync('DELETE FROM notes WHERE id = ?', [id]);
+}
+
+/** Checklist progress derived from the block content. */
+export function checklistProgress(blocks: NoteBlock[]): { total: number; done: number; open: NoteBlock[] } {
+  const items = blocks.filter((b) => b.type === 'check');
+  const done = items.filter((b) => b.checked).length;
+  return { total: items.length, done, open: items.filter((b) => !b.checked) };
 }
 
 export function parseBlocks(json: string): NoteBlock[] {

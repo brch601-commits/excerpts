@@ -162,6 +162,16 @@ export const MIGRATIONS: Migration[] = [
         ('timer_sound_enabled', '1');`,
     ],
   },
+  {
+    version: 2,
+    statements: [
+      // Checklists live in the notes table, distinguished by `kind`.
+      `ALTER TABLE notes ADD COLUMN kind TEXT NOT NULL DEFAULT 'note';`,
+      `CREATE INDEX IF NOT EXISTS idx_notes_kind ON notes(kind);`,
+      // Screenshot / app-switcher blocking became a user choice.
+      `INSERT OR IGNORE INTO app_settings (key, value) VALUES ('block_screenshots', '1');`,
+    ],
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

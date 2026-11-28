@@ -1,4 +1,5 @@
 import { Feather } from '@expo/vector-icons';
+import * as Clipboard from 'expo-clipboard';
 import Constants from 'expo-constants';
 import { useRouter } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
@@ -13,6 +14,7 @@ import { Screen } from '@/components/ui/Screen';
 import { TextField } from '@/components/ui/TextField';
 import { Txt } from '@/components/ui/Typography';
 import { setDisplayName } from '@/db/repositories/profile';
+import { clearErrorLog, readErrorLog } from '@/services/crashLog';
 import { remainingInCycle } from '@/services/quoteRotation';
 import { mediaSizeBytes } from '@/services/media';
 import { ensureExactAlarmPermission, ensureNotificationPermission, getNotificationPermissionStatus } from '@/services/notifications';
@@ -34,11 +36,14 @@ export default function SettingsScreen() {
   const [budget, setBudget] = useState(settings.default_daily_budget > 0 ? String(settings.default_daily_budget) : '');
   const [notifGranted, setNotifGranted] = useState<boolean | null>(null);
   const [quotesLeft, setQuotesLeft] = useState<number | null>(null);
+  const [errorLog, setErrorLog] = useState('');
+  const [errorCopied, setErrorCopied] = useState(false);
   const mediaBytes = mediaSizeBytes();
 
   useEffect(() => {
     getNotificationPermissionStatus().then(setNotifGranted);
     remainingInCycle(db).then(setQuotesLeft);
+    readErrorLog().then(setErrorLog);
   }, [db]);
 
   const section = (title: string, children: React.ReactNode) => (
@@ -102,7 +107,15 @@ export default function SettingsScreen() {
         'Security',
         <View>
           {row('Fingerprint lock', 'Always on. Excerpts locks every time it leaves the screen and only your fingerprint reopens it.', <Feather name="shield" size={20} color={theme.colors.success} />)}
-          {row('Hide in app switcher', Platform.OS === 'android' ? 'Screenshots and the recents preview are blocked.' : 'The app is masked while inactive.', <Feather name="eye-off" size={20} color={theme.colors.success} />)}
+          {row(
+            'Block screenshots',
+            settings.block_screenshots
+              ? Platform.OS === 'android'
+                ? 'On: screenshots and screen recording are blocked and the recents preview is blank.'
+                : 'On: the app is masked while inactive.'
+              : 'Off: you can take screenshots of your notes and summaries.',
+            toggle(settings.block_screenshots, (v) => updateSettings({ block_screenshots: v })),
+          )}
         </View>,
       )}
 
@@ -197,6 +210,34 @@ export default function SettingsScreen() {
           {row('Offline by design', Platform.OS === 'android' ? 'The release APK ships without the INTERNET permission: the OS will not let it open a network socket.' : 'No network code exists in the app. Nothing is uploaded, synced or tracked.', <Feather name="wifi-off" size={20} color={theme.colors.textSecondary} />)}
           {row('Private storage', `Recordings and photos: ${(mediaBytes / (1024 * 1024)).toFixed(1)} MB inside the app sandbox. Android auto-backup is disabled.`, <Feather name="hard-drive" size={20} color={theme.colors.textSecondary} />)}
           {row('Discipline quotes', quotesLeft === null ? '370 bundled' : `${quotesLeft} of 370 left before the next reshuffle`, <Feather name="zap" size={20} color={theme.colors.textSecondary} />)}
+          {row(
+            'Last error',
+            errorLog ? 'Something went wrong recently. Copy this and send it to whoever maintains the app.' : 'No errors recorded.',
+            errorLog ? (
+              <View style={{ flexDirection: 'row', gap: 6 }}>
+                <Button
+                  label={errorCopied ? 'Copied' : 'Copy'}
+                  size="sm"
+                  variant="secondary"
+                  onPress={async () => {
+                    await Clipboard.setStringAsync(errorLog);
+                    setErrorCopied(true);
+                    setTimeout(() => setErrorCopied(false), 1500);
+                  }}
+                />
+                <Button label="Clear" size="sm" variant="ghost" onPress={() => { clearErrorLog(); setErrorLog(''); }} />
+              </View>
+            ) : (
+              <Feather name="check-circle" size={20} color={theme.colors.success} />
+            ),
+          )}
+          {errorLog ? (
+            <View style={{ backgroundColor: theme.colors.surfaceAlt, borderRadius: theme.radius.input, padding: 12 }}>
+              <Txt variant="caption" tone="secondary" selectable style={{ fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' }}>
+                {errorLog.slice(0, 1500)}
+              </Txt>
+            </View>
+          ) : null}
         </View>,
       )}
     </Screen>

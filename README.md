@@ -80,7 +80,7 @@ excerpts/
 │   ├── (tabs)/_layout.tsx        floating pill tab bar
 │   ├── (tabs)/index.tsx          Home / Dashboard (reference-matched)
 │   ├── (tabs)/calendar.tsx       month + week calendar with per-day success rings, task list, timers
-│   ├── (tabs)/notes.tsx          notes (folders, search) and journal timeline
+│   ├── (tabs)/notes.tsx          Notes · Checklists · Journal
 │   ├── (tabs)/money.tsx          daily budget meter + expenses
 │   ├── (tabs)/insights.tsx       This Week / Last 7 Days / Monthly / All-Time analytics + charts
 │   ├── note/[id].tsx             block editor: H1/H2/H3/Body, bold, italic, bullets, checklist, undo/redo, mic, photo
@@ -122,14 +122,14 @@ versions append migrations and bump `PRAGMA user_version`.
 | `tasks` | `date` (indexed), `title`, `notes`, `is_completed`, `completed_at`, `reminder_at`, `notification_id`, `allocated_seconds`, `time_spent_seconds`, `overtime_seconds`, `active_timer_mode`, `active_timer_started_at`, `timer_notification_id`, `is_overtime`, `sort_order`, timestamps |
 | `task_time_logs` | `task_id` FK (cascade), `mode`, `allocated_seconds`, `duration_seconds`, `overtime_seconds`, `started_at`, `ended_at` |
 | `folders` | `name`, `color` |
-| `notes` | `folder_id` FK (set null), `title`, `content_json` (block array), `plain_text_preview`, timestamps |
+| `notes` | `folder_id` FK (set null), `kind` (`note` \| `checklist`), `title`, `content_json` (block array), `plain_text_preview`, timestamps |
 | `note_attachments` | `note_id` FK (cascade), `type` audio/image, `local_uri` (relative), `duration_seconds` |
 | `journal_entries` | `date` unique (indexed), `text_content`, timestamps |
 | `journal_media` | `journal_entry_id` FK (cascade), `type`, `local_uri`, `duration_seconds` |
 | `daily_budgets` | `date` PK, `budget_amount`, `currency_code` |
 | `expenses` | `date` (indexed), `amount`, `description`, `category`, `created_at` |
 | `daily_gratitude` | `date` unique, `item_1..3`, `was_successful_day` |
-| `app_settings` | `key` PK, `value` — currency, default budget, success threshold, budget rule, end-of-day time + notification id, theme, `quote_shuffle_queue_json`, `quote_queue_index`, last prompt date, haptics, timer sound |
+| `app_settings` | `key` PK, `value` — currency, default budget, success threshold, budget rule, end-of-day time + notification id, theme, `quote_shuffle_queue_json`, `quote_queue_index`, last prompt date, haptics, timer sound, `block_screenshots` |
 
 Two columns were added beyond the brief: `tasks.timer_notification_id` (so the
 countdown-expiry alert can be cancelled when you pause) and `tasks.sort_order`
@@ -179,6 +179,18 @@ wins; otherwise a grounded encouragement.
 absolute container path changes between iOS installs). Deleting a note, entry
 or attachment deletes the files; `cleanupOrphanedMedia` runs after unlock to
 reclaim anything a crash left behind.
+
+**Checklists.** A checklist is a note with `kind = 'checklist'` (migration v2):
+the editor starts in check-item mode, Return adds the next item, the header
+shows `done / total`, and the Notes tab has a Checklists segment listing them
+with a progress ring. "Clear completed" and "Uncheck everything" live in the
+note menu.
+
+**Crash safety.** `installCrashLogger()` replaces React Native's fatal
+handler in release builds: the error is written to `<documents>/last-error.txt`
+(shown under Settings → About → Last error, with Copy), an alert is shown, and
+the app keeps running. Render errors are caught by the root `ErrorBoundary`
+with a "Try again" button.
 
 **Empty states / division by zero.** `safePercent()` returns `null` when the
 denominator is zero; rings render an empty track and labels show "—".

@@ -15,6 +15,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   eod_prompted_date: '',
   haptics_enabled: true,
   timer_sound_enabled: true,
+  block_screenshots: true,
 };
 
 type SettingKey = keyof AppSettings;

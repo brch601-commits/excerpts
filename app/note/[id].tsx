@@ -10,12 +10,14 @@ import { useEditorHistory } from '@/components/editor/useEditorHistory';
 import { AudioClip } from '@/components/media/AudioClip';
 import { AudioRecorderSheet } from '@/components/media/AudioRecorderSheet';
 import { PhotoGrid } from '@/components/media/PhotoGrid';
-import { IconButton } from '@/components/ui/Button';
+import { Button, IconButton } from '@/components/ui/Button';
 import { Chip } from '@/components/ui/Chip';
 import { OptionsSheet } from '@/components/ui/OptionsSheet';
+import { ProgressBar } from '@/components/ui/ProgressBar';
 import { Txt } from '@/components/ui/Typography';
 import {
   addNoteAttachment,
+  checklistProgress,
   deleteNote,
   deleteNoteAttachment,
   getNote,
@@ -30,7 +32,7 @@ import { deleteMediaFile, deleteMediaFiles } from '@/services/media';
 import { choosePhotoSource } from '@/services/photos';
 import { useApp } from '@/state/AppProvider';
 import { useTheme } from '@/theme/ThemeProvider';
-import type { Folder, NoteAttachment, NoteBlock, NoteBlockType } from '@/types';
+import type { Folder, NoteAttachment, NoteBlock, NoteBlockType, NoteKind } from '@/types';
 
 export default function NoteEditorScreen() {
   const theme = useTheme();
@@ -42,8 +44,10 @@ export default function NoteEditorScreen() {
   const noteId = Number(id);
 
   const [loaded, setLoaded] = useState(false);
+  const [kind, setKind] = useState<NoteKind>('note');
   const [title, setTitle] = useState('');
   const [folderId, setFolderId] = useState<number | null>(null);
+  const [focusRequest, setFocusRequest] = useState<{ id: string; nonce: number } | null>(null);
   const [folders, setFolders] = useState<Folder[]>([]);
   const [attachments, setAttachments] = useState<NoteAttachment[]>([]);
   const [focusedId, setFocusedId] = useState<string | null>(null);
@@ -71,7 +75,8 @@ export default function NoteEditorScreen() {
         return;
       }
       const blocks = parseBlocks(note.content_json);
-      history.reset(blocks.length ? blocks : [newBlock('body')]);
+      history.reset(blocks.length ? blocks : [newBlock(note.kind === 'checklist' ? 'check' : 'body')]);
+      setKind(note.kind);
       setTitle(note.title);
       setFolderId(note.folder_id);
       setFolders(folderRows);
@@ -138,6 +143,24 @@ export default function NoteEditorScreen() {
     scheduleSave();
   };
 
+  const isChecklist = kind === 'checklist';
+  const progress = checklistProgress(history.blocks);
+
+  const addChecklistItem = () => {
+    const item = newBlock('check');
+    onBlocksChange([...history.blocks, item], null);
+    setFocusRequest({ id: item.id, nonce: Date.now() });
+  };
+
+  const clearCompleted = () => {
+    const remaining = history.blocks.filter((b) => !(b.type === 'check' && b.checked));
+    onBlocksChange(remaining.length ? remaining : [newBlock('check')], null);
+  };
+
+  const uncheckAll = () => {
+    onBlocksChange(history.blocks.map((b) => (b.type === 'check' ? { ...b, checked: false } : b)), null);
+  };
+
   const removeAttachment = (att: NoteAttachment) => {
     Alert.alert(att.type === 'audio' ? 'Delete recording?' : 'Delete photo?', 'This file will be removed from this phone.', [
       { text: 'Cancel', style: 'cancel' },
@@ -156,7 +179,7 @@ export default function NoteEditorScreen() {
 
   const confirmDeleteNote = () => {
     hapticWarning();
-    Alert.alert('Delete note?', 'The note and its recordings and photos will be removed from this phone.', [
+    Alert.alert(isChecklist ? 'Delete checklist?' : 'Delete note?', 'It and any recordings or photos in it will be removed from this phone.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
@@ -206,13 +229,32 @@ export default function NoteEditorScreen() {
               setTitle(t);
               scheduleSave();
             }}
-            placeholder="Title"
+            placeholder={isChecklist ? 'Checklist title' : 'Title'}
             placeholderTextColor={theme.colors.textTertiary}
             style={{ fontSize: 28, fontWeight: '700', color: theme.colors.text, letterSpacing: -0.6, paddingVertical: 4 }}
             returnKeyType="next"
             maxLength={120}
           />
-          {loaded ? <BlockEditor blocks={history.blocks} onChange={onBlocksChange} focusedId={focusedId} onFocusChange={setFocusedId} /> : null}
+          {isChecklist ? (
+            <View style={{ gap: 6 }}>
+              <ProgressBar value={progress.total === 0 ? 0 : progress.done / progress.total} height={8} color={progress.total > 0 && progress.done === progress.total ? theme.colors.success : undefined} />
+              <Txt variant="caption" tone={progress.total > 0 && progress.done === progress.total ? 'success' : 'tertiary'}>
+                {progress.total === 0 ? 'Add your first item' : progress.done === progress.total ? `All ${progress.total} done` : `${progress.done} of ${progress.total} done`}
+              </Txt>
+            </View>
+          ) : null}
+          {loaded ? (
+            <BlockEditor
+              blocks={history.blocks}
+              onChange={onBlocksChange}
+              focusedId={focusedId}
+              onFocusChange={setFocusedId}
+              placeholder={isChecklist ? 'First item…' : 'Start writing…'}
+              defaultBlockType={isChecklist ? 'check' : 'body'}
+              focusRequest={focusRequest}
+            />
+          ) : null}
+          {isChecklist && loaded ? <Button label="Add item" icon="plus" size="sm" variant="secondary" onPress={addChecklistItem} style={{ alignSelf: 'flex-start' }} /> : null}
 
           {audio.length > 0 ? (
             <View style={{ gap: 8, marginTop: 8 }}>
@@ -270,11 +312,17 @@ export default function NoteEditorScreen() {
       <OptionsSheet
         visible={menuOpen}
         onClose={() => setMenuOpen(false)}
-        title="Note"
+        title={isChecklist ? 'Checklist' : 'Note'}
         options={[
+          ...(isChecklist
+            ? [
+                { key: 'clear', label: 'Clear completed items', icon: 'check-circle', disabled: progress.done === 0, onPress: clearCompleted },
+                { key: 'uncheck', label: 'Uncheck everything', icon: 'square', disabled: progress.done === 0, onPress: uncheckAll },
+              ]
+            : []),
           { key: 'folder', label: 'Move to folder', icon: 'folder', onPress: () => setFolderPickerOpen(true) },
           { key: 'audio', label: 'Record voice clip', icon: 'mic', onPress: () => setRecorderOpen(true) },
-          { key: 'delete', label: 'Delete note', icon: 'trash-2', destructive: true, onPress: confirmDeleteNote },
+          { key: 'delete', label: isChecklist ? 'Delete checklist' : 'Delete note', icon: 'trash-2', destructive: true, onPress: confirmDeleteNote },
         ]}
       />
       <OptionsSheet

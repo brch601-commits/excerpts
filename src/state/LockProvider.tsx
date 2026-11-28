@@ -26,7 +26,7 @@ const LockContext = createContext<LockContextValue | null>(null);
 const REAUTH_GRACE_MS = 1500;
 
 export function LockProvider({ children }: { children: React.ReactNode }) {
-  const { profile } = useApp();
+  const { profile, settings } = useApp();
   const onboarded = profile?.onboarding_completed === 1;
 
   const [armed, setArmed] = useState<boolean>(onboarded);
@@ -58,13 +58,18 @@ export function LockProvider({ children }: { children: React.ReactNode }) {
     };
   }, [onboarded]);
 
-  // Hide app content from the recent-apps switcher / screenshots (FLAG_SECURE on Android).
+  // Hide app content from the recent-apps switcher / screenshots (FLAG_SECURE on
+  // Android). The user can switch this off in Settings → Security.
   useEffect(() => {
-    ScreenCapture.preventScreenCaptureAsync('excerpts-privacy').catch(() => undefined);
+    if (settings.block_screenshots) {
+      ScreenCapture.preventScreenCaptureAsync('excerpts-privacy').catch(() => undefined);
+    } else {
+      ScreenCapture.allowScreenCaptureAsync('excerpts-privacy').catch(() => undefined);
+    }
     return () => {
       ScreenCapture.allowScreenCaptureAsync('excerpts-privacy').catch(() => undefined);
     };
-  }, []);
+  }, [settings.block_screenshots]);
 
   const attemptUnlock = useCallback(async (): Promise<AuthOutcome> => {
     if (authenticating.current) return { ok: false, reason: 'cancelled', message: 'Already scanning.' };

@@ -35,6 +35,22 @@ async function test(name, fn) {
     const tables = (await db.getAllAsync("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")).map((r) => r.name);
     for (const t of ['user_profile','daily_quote_history','tasks','task_time_logs','folders','notes','note_attachments','journal_entries','journal_media','daily_budgets','expenses','daily_gratitude','app_settings']) assert.ok(tables.includes(t), `missing ${t}`);
     await initializeDatabase(db); // idempotent
+    const cols = (await db.getAllAsync('PRAGMA table_info(notes)')).map((c) => c.name);
+    assert.ok(cols.includes('kind'), 'migration v2 adds notes.kind');
+    assert.strictEqual((await db.getFirstAsync("SELECT value FROM app_settings WHERE key = 'block_screenshots'")).value, '1');
+  });
+
+  await test('migrations upgrade a v1 database in place', async () => {
+    const old = H.openDb();
+    const { MIGRATIONS } = require('@/db/schema');
+    await old.execAsync('PRAGMA foreign_keys = ON;');
+    for (const st of MIGRATIONS[0].statements) await old.execAsync(st);
+    await old.execAsync('PRAGMA user_version = 1');
+    await old.runAsync("INSERT INTO notes (title, content_json, plain_text_preview, created_at, updated_at) VALUES ('legacy', '[]', '', 'x', 'x')");
+    await initializeDatabase(old);
+    assert.strictEqual((await old.getFirstAsync('PRAGMA user_version')).user_version, CURRENT_SCHEMA_VERSION);
+    const row = await old.getFirstAsync("SELECT kind FROM notes WHERE title = 'legacy'");
+    assert.strictEqual(row.kind, 'note', 'existing notes default to kind=note');
   });
 
   await test('profile + settings round trip', async () => {
@@ -324,6 +340,28 @@ async function test(name, fn) {
     const timeline = await journalRepo.listJournalTimeline(db);
     assert.strictEqual(timeline.length, 1); assert.strictEqual(timeline[0].image_count, 1); assert.strictEqual(timeline[0].has_gratitude, 1);
     assert.strictEqual((await notesRepo.allReferencedMediaPaths(db)).has(img), true);
+  });
+
+  await test('checklists: kind column, progress helper, separate listing', async () => {
+    const list = await notesRepo.createNote(db, { folder_id: null, kind: 'checklist', title: 'Groceries', blocks: [
+      { id: 'c1', type: 'check', text: 'Milk', checked: true },
+      { id: 'c2', type: 'check', text: 'Eggs', checked: false },
+      { id: 'c3', type: 'body', text: 'from the market' },
+    ] });
+    assert.strictEqual(list.kind, 'checklist');
+    const plain = await notesRepo.createNote(db, { folder_id: null, title: 'Just a note' });
+    assert.strictEqual(plain.kind, 'note');
+    const checklists = await notesRepo.listNotes(db, { kind: 'all' }, '', 'checklist');
+    assert.deepStrictEqual(checklists.map((n) => n.id), [list.id]);
+    const notesOnly = await notesRepo.listNotes(db, { kind: 'all' }, '', 'note');
+    assert.ok(notesOnly.every((n) => n.kind === 'note') && notesOnly.some((n) => n.id === plain.id));
+    const progress = notesRepo.checklistProgress(notesRepo.parseBlocks(list.content_json));
+    assert.deepStrictEqual({ total: progress.total, done: progress.done, open: progress.open.map((b) => b.text) }, { total: 2, done: 1, open: ['Eggs'] });
+    const counts = await notesRepo.countNotesPerFolder(db);
+    assert.strictEqual(counts.get(null), 1, 'folder counts cover notes, not checklists');
+    assert.strictEqual((await notesRepo.listNotes(db, { kind: 'all' }, 'grocer', 'checklist')).length, 1);
+    await settingsRepo.saveSettings(db, { block_screenshots: false });
+    assert.strictEqual((await settingsRepo.loadSettings(db)).block_screenshots, false);
   });
 
   await test('auth helpers', async () => {

@@ -3,13 +3,14 @@ import * as SplashScreen from 'expo-splash-screen';
 import { SQLiteProvider, useSQLiteContext } from 'expo-sqlite';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useRef } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { LockScreen, PrivacyCurtain } from '@/components/LockScreen';
 import { DATABASE_NAME, initializeDatabase } from '@/db/client';
 import { getGratitude } from '@/db/repositories/gratitude';
 import { useNotificationRouting } from '@/hooks/useNotificationRouting';
+import { installCrashLogger, recordError } from '@/services/crashLog';
 import { cleanupOrphanedMedia, ensureMediaDirectories } from '@/services/media';
 import { scheduleEndOfDayPrompt } from '@/services/notifications';
 import { getTodaysQuote } from '@/services/quoteRotation';
@@ -19,10 +20,43 @@ import { ThemeProvider, useTheme } from '@/theme/ThemeProvider';
 import { combineDateAndTime } from '@/utils/dates';
 
 SplashScreen.preventAutoHideAsync().catch(() => undefined);
+installCrashLogger();
 
 export const unstable_settings = {
   anchor: '(tabs)',
 };
+
+/**
+ * Rendered by Expo Router when a screen throws during render. Without it a
+ * release build simply closes; with it the error is shown and recoverable.
+ */
+export function ErrorBoundary({ error, retry }: { error: Error; retry: () => Promise<void> }) {
+  useEffect(() => {
+    recordError(error, 'render');
+  }, [error]);
+  return (
+    <View style={{ flex: 1, backgroundColor: '#F3F2F7', padding: 24, paddingTop: 72 }}>
+      <Text style={{ fontSize: 26, fontWeight: '700', color: '#17151F', marginBottom: 8 }}>Something went wrong</Text>
+      <Text style={{ fontSize: 15, color: '#6F6C80', marginBottom: 16 }}>
+        Your data is safe. The details below are also kept in Settings → About → Last error.
+      </Text>
+      <ScrollView style={{ flex: 1, backgroundColor: '#FFFFFF', borderRadius: 20, padding: 16, marginBottom: 16 }}>
+        <Text selectable style={{ fontSize: 12, color: '#17151F', fontFamily: 'monospace' }}>
+          {error.message}
+          {'\n\n'}
+          {error.stack ?? ''}
+        </Text>
+      </ScrollView>
+      <Pressable
+        onPress={() => retry().catch(() => undefined)}
+        accessibilityRole="button"
+        style={{ height: 52, borderRadius: 16, backgroundColor: '#5436E8', alignItems: 'center', justifyContent: 'center' }}
+      >
+        <Text style={{ color: '#FFFFFF', fontSize: 15, fontWeight: '600' }}>Try again</Text>
+      </Pressable>
+    </View>
+  );
+}
 
 export default function RootLayout() {
   return (

@@ -19,9 +19,22 @@ interface BlockEditorProps {
   onFocusChange: (id: string | null) => void;
   placeholder?: string;
   autoFocus?: boolean;
+  /** Block type created when Return is pressed in a body block (checklists use 'check'). */
+  defaultBlockType?: NoteBlockType;
+  /** Set to a block id (plus a nonce) to move the keyboard focus there. */
+  focusRequest?: { id: string; nonce: number } | null;
 }
 
-export function BlockEditor({ blocks, onChange, focusedId, onFocusChange, placeholder = 'Start writing…', autoFocus }: BlockEditorProps) {
+export function BlockEditor({
+  blocks,
+  onChange,
+  focusedId,
+  onFocusChange,
+  placeholder = 'Start writing…',
+  autoFocus,
+  defaultBlockType = 'body',
+  focusRequest,
+}: BlockEditorProps) {
   const theme = useTheme();
   const refs = useRef<Map<string, { focus: () => void } | null>>(new Map());
   const pendingFocus = useRef<string | null>(null);
@@ -32,6 +45,11 @@ export function BlockEditor({ blocks, onChange, focusedId, onFocusChange, placeh
     pendingFocus.current = null;
     requestAnimationFrame(() => refs.current.get(id)?.focus());
   }, [blocks]);
+
+  useEffect(() => {
+    if (!focusRequest) return;
+    requestAnimationFrame(() => refs.current.get(focusRequest.id)?.focus());
+  }, [focusRequest]);
 
   const update = useCallback(
     (id: string, patch: Partial<NoteBlock>, coalesce: boolean) => {
@@ -52,7 +70,8 @@ export function BlockEditor({ blocks, onChange, focusedId, onFocusChange, placeh
     // Return pressed: split the block. Lists continue as lists, headings become body.
     const before = text.slice(0, nl);
     const after = text.slice(nl + 1);
-    const continueType: NoteBlockType = block.type === 'bullet' || block.type === 'check' ? block.type : 'body';
+    const continueType: NoteBlockType =
+      block.type === 'bullet' || block.type === 'check' ? block.type : block.type === 'body' ? defaultBlockType : 'body';
     if ((block.type === 'bullet' || block.type === 'check') && before.trim() === '' && after === '') {
       // Enter on an empty list item exits the list.
       update(block.id, { type: 'body', text: '', checked: undefined }, false);
@@ -146,7 +165,7 @@ export function BlockEditor({ blocks, onChange, focusedId, onFocusChange, placeh
             multiline
             submitBehavior="newline"
             autoFocus={autoFocus && index === 0 && blocks.length === 1}
-            placeholder={index === 0 && blocks.length === 1 ? placeholder : block.type === 'h1' ? 'Heading' : ''}
+            placeholder={index === 0 && blocks.length === 1 ? placeholder : block.type === 'h1' ? 'Heading' : block.type === 'check' ? 'Item' : ''}
             placeholderTextColor={theme.colors.textTertiary}
             scrollEnabled={false}
             style={[
