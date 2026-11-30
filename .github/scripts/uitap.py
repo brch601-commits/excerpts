@@ -31,16 +31,20 @@ def main(argv):
     except Exception as e:  # noqa: BLE001
         print(f"cannot parse {path}: {e}", file=sys.stderr)
         return 1
-    hits = []
+    exact, partial = [], []
     for node in root.iter("node"):
         if mode == "--text":
             text = node.get("text") or ""
             desc = node.get("content-desc") or ""
-            if value == text or value == desc or value.lower() in text.lower() or value.lower() in desc.lower():
-                hits.append(node)
+            if value == text or value == desc:
+                exact.append(node)
+            elif value.lower() in text.lower() or value.lower() in desc.lower():
+                partial.append(node)
         elif mode == "--class" and node.get("class") == value:
-            hits.append(node)
-    hits = [h for h in hits if centre(h.get("bounds"))]
+            exact.append(node)
+    # An exact match wins over a longer string that merely contains the words
+    # ("Allow" must hit the button, not "Allow X to send you notifications?").
+    hits = [h for h in exact + partial if centre(h.get("bounds"))]
     if len(hits) <= index:
         return 1
     x, y = centre(hits[index].get("bounds"))

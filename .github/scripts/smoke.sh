@@ -83,9 +83,9 @@ if alive; then
       tap_text "Skip for now" || true
     fi
     sleep 5
+    # Home asks for notification permission the first time (daily prompts); allow it.
+    if tap_text "Allow"; then sleep 3; fi
     shot screen-3-home
-    # dismiss a notification-permission or similar system dialog if one is up
-    tap_text "Allow" && sleep 2 || true
   else
     echo "no 'Get Started' button found (not the welcome screen?)"
   fi
