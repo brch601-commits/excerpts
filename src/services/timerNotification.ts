@@ -2,7 +2,7 @@ import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 
 import TimerNotification from '../../modules/timer-notification';
-import { CHANNELS, ensureNotificationPermission } from '@/services/notifications';
+import { CHANNELS, ensureNotificationPermission, getNotificationPermissionStatus } from '@/services/notifications';
 import type { TimerSnapshot } from '@/services/timers';
 import type { Task } from '@/types';
 import { format12h, toTimeString } from '@/utils/dates';
@@ -20,9 +20,18 @@ import { format12h, toTimeString } from '@/utils/dates';
 const RUNNING_ID = 7001;
 const FALLBACK_IDENTIFIER = 'excerpts-running-timer';
 
-export async function showRunningTimerNotification(task: Task, snap: TimerSnapshot): Promise<void> {
+/**
+ * @param opts.prompt ask for the notification permission if it is missing
+ *   (true when the user just started a timer; false for silent re-posts).
+ */
+export async function showRunningTimerNotification(
+  task: Task,
+  snap: TimerSnapshot,
+  opts: { prompt?: boolean } = {},
+): Promise<void> {
   if (!snap.running || !task.active_timer_started_at) return;
-  if (!(await ensureNotificationPermission())) return;
+  const allowed = opts.prompt ? await ensureNotificationPermission() : await getNotificationPermissionStatus();
+  if (!allowed) return;
 
   const now = Date.now();
   const title = task.title;

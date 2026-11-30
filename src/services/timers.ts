@@ -171,7 +171,7 @@ export async function startTaskTimer(
     timer_notification_id: notificationId,
   });
   const started = await getTask(db, task.id);
-  if (started) showRunningTimerNotification(started, computeTimerSnapshot(started)).catch(() => undefined);
+  if (started) showRunningTimerNotification(started, computeTimerSnapshot(started), { prompt: true }).catch(() => undefined);
   return started;
 }
 
