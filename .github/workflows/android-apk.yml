@@ -11,6 +11,10 @@ on:
     paths-ignore:
       - 'cloud/**'
       - '.github/workflows/android-apk-cloud.yml'
+      - '.github/workflows/android-smoke.yml'
+      - '.github/workflows/cloud-setup.yml'
+      - '.github/scripts/**'
+      - '**.md'
 
 permissions:
   contents: write

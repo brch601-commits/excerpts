@@ -49,10 +49,10 @@ jobs:
           echo "Migrations applied."
 
       - name: Activation-code secret (optional)
-        if: ${{ secrets.ACTIVATION_SECRET != '' }}
         env:
           ACTIVATION_SECRET: ${{ secrets.ACTIVATION_SECRET }}
         run: |
+          if [ -z "$ACTIVATION_SECRET" ]; then echo "No ACTIVATION_SECRET secret — activation codes stay off (payments still work)."; exit 0; fi
           jq -n --arg s "$ACTIVATION_SECRET" '{query: ("insert into public.app_config (key, value) values ('activation_secret', " + ($s | @json | gsub("\""; "'")) + ") on conflict (key) do update set value = excluded.value;")}' > /tmp/q.json
           curl -sf -X POST -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "Content-Type: application/json" --data @/tmp/q.json "https://api.supabase.com/v1/projects/$REF/database/query" > /dev/null
           echo "Activation secret stored."
