@@ -38,7 +38,9 @@ tap_class() {    # tap_class android.widget.EditText
   echo "tap <$1> at $xy"
   adb shell input tap $xy
 }
-shot() { adb exec-out screencap -p > "$OUT/$1.png" 2>/dev/null || true; }
+shot() {  # screenshot → $OUT/<name>.png
+  adb shell screencap -p /sdcard/shot.png > /dev/null 2>&1 && adb pull /sdcard/shot.png "$OUT/$1.png" > /dev/null 2>&1 || echo "(screenshot $1 failed)"
+}
 alive() { [ -n "$(adb shell pidof "$PKG" 2>/dev/null | tr -d '\r')" ]; }
 
 # ---- device prep ---------------------------------------------------------
@@ -106,7 +108,7 @@ shrink() {  # shrink in.png out.jpg — whichever tool the runner has
   else python3 -c "from PIL import Image; import sys; im=Image.open(sys.argv[1]); im.thumbnail((360, 800)); im.convert('RGB').save(sys.argv[2], quality=60)" "$1" "$2"; fi
 }
 for name in screen-1-launch screen-final; do
-  if [ -s "$OUT/$name.png" ] && shrink "$OUT/$name.png" "$OUT/$name-small.jpg" 2>/dev/null && [ -s "$OUT/$name-small.jpg" ]; then
+  if [ -s "$OUT/$name.png" ] && shrink "$OUT/$name.png" "$OUT/$name-small.jpg" && [ -s "$OUT/$name-small.jpg" ]; then
     echo "-----BEGIN $name-----"; base64 -w0 "$OUT/$name-small.jpg"; echo; echo "-----END $name-----"
   else
     echo "(no screenshot for $name)"
