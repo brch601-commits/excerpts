@@ -1,2 +1,20 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <!-- Installs the crash handler before Application.onCreate (see CrashGuard.kt). -->
+    <provider
+      android:name="com.excerpts.timernotification.CrashGuardProvider"
+      android:authorities="${applicationId}.crashguard"
+      android:exported="false"
+      android:initOrder="900" />
+    <!-- Crash viewer in its own process, so it outlives the app process. -->
+    <activity
+      android:name="com.excerpts.timernotification.CrashActivity"
+      android:process=":crash"
+      android:exported="false"
+      android:excludeFromRecents="true"
+      android:launchMode="singleTask"
+      android:taskAffinity="${applicationId}.crash"
+      android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+      android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar" />
+  </application>
 </manifest>

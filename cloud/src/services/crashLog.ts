@@ -42,22 +42,35 @@ export function recordError(error: unknown, context: string): void {
   }
 }
 
+/** Written by the native crash handler (CrashGuard.kt) when the process died with an uncaught exception. */
+const NATIVE_CRASH_DIR = 'crash';
+const NATIVE_CRASH_FILE = 'last-crash.txt';
+
+/** Both logs: the native crash report of the last crash (if any), then the JavaScript errors. */
 export async function readErrorLog(): Promise<string> {
+  const parts: string[] = [];
+  try {
+    const native = new File(Paths.document, NATIVE_CRASH_DIR, NATIVE_CRASH_FILE);
+    if (native.exists) parts.push(`The app closed unexpectedly (native crash report)\n${await native.text()}`);
+  } catch {
+    /* ignore */
+  }
   try {
     const file = new File(Paths.document, FILE_NAME);
-    if (!file.exists) return '';
-    return await file.text();
+    if (file.exists) parts.push(await file.text());
   } catch {
-    return '';
+    /* ignore */
   }
+  return parts.join('\n\n---\n\n');
 }
 
 export function clearErrorLog(): void {
-  try {
-    const file = new File(Paths.document, FILE_NAME);
-    if (file.exists) file.delete();
-  } catch {
-    /* ignore */
+  for (const file of [new File(Paths.document, FILE_NAME), new File(Paths.document, NATIVE_CRASH_DIR, NATIVE_CRASH_FILE)]) {
+    try {
+      if (file.exists) file.delete();
+    } catch {
+      /* ignore */
+    }
   }
 }
 

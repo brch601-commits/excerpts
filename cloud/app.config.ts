@@ -34,7 +34,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: IS_DEV ? 'Excerpts Cloud (Dev)' : 'Excerpts Cloud',
   slug: 'excerpts-cloud',
-  version: '1.1.0',
+  version: '1.1.1',
   orientation: 'portrait',
   icon: './assets/images/icon.png',
   scheme: 'excerpts-cloud',
@@ -45,7 +45,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     enabled: false,
     checkAutomatically: 'NEVER',
   },
-  runtimeVersion: '1.1.0',
+  runtimeVersion: '1.1.1',
   extra: {
     supabaseUrl: process.env.EXPO_PUBLIC_SUPABASE_URL ?? '',
     supabaseAnonKey: process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? '',
@@ -66,7 +66,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   android: {
     package: IS_DEV ? 'com.excerpts.cloud.dev' : 'com.excerpts.cloud',
-    versionCode: 2,
+    versionCode: 3,
     adaptiveIcon: {
       foregroundImage: './assets/images/adaptive-icon.png',
       monochromeImage: './assets/images/adaptive-icon-mono.png',
@@ -156,8 +156,21 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
         android: {
           // Private app data only — no backup rules, no cleartext traffic.
           usesCleartextTraffic: false,
-          enableProguardInReleaseBuilds: true,
-          enableShrinkResourcesInReleaseBuilds: true,
+          // Code shrinking is OFF for this edition: R8 stripped the Room
+          // database class that WorkManager (expo-background-task) creates by
+          // reflection, so 1.1.0 crashed before its first screen
+          // (NoSuchMethodException: androidx.work.impl.WorkDatabase_Impl.<init>).
+          // A bigger APK is the price of an app that always opens. The keep
+          // rules below are what shrinking would need if it is ever turned on.
+          enableProguardInReleaseBuilds: false,
+          enableShrinkResourcesInReleaseBuilds: false,
+          extraProguardRules: [
+            '# WorkManager / Room instantiate their generated classes by reflection.',
+            '-keep class * extends androidx.room.RoomDatabase { <init>(); }',
+            '-keep class androidx.work.impl.WorkDatabase_Impl { <init>(); }',
+            '-keep class androidx.work.** { *; }',
+            '-dontwarn androidx.room.paging.**',
+          ].join('\n'),
         },
       },
     ],

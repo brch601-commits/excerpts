@@ -19,6 +19,10 @@ adb shell settings put global window_animation_scale 0 || true
 adb shell settings put global transition_animation_scale 0 || true
 adb shell settings put global animator_duration_scale 0 || true
 adb shell input keyevent 82 || true   # unlock
+# Let the freshly booted emulator settle (the launcher often ANRs in the first seconds).
+sleep "${SMOKE_SETTLE_SECONDS:-25}"
+adb shell input keyevent KEYCODE_HOME || true
+sleep 3
 
 echo "== install"
 adb uninstall "$PKG" > /dev/null 2>&1 || true
@@ -48,6 +52,12 @@ if [ -f "$OUT/ui.xml" ]; then
   grep -o 'text="[^"]*"' "$OUT/ui.xml" | sed 's/^text="//; s/"$//' | grep -v '^$' | head -60 | tee "$OUT/screen-text.txt" || true
 fi
 
+echo "== screen (small JPEG, base64) — decode to see what the emulator showed"
+if command -v convert > /dev/null && [ -s "$OUT/screen-final.png" ]; then
+  convert "$OUT/screen-final.png" -resize 33% -quality 60 "$OUT/screen-small.jpg" 2>/dev/null && {
+    echo "-----BEGIN SCREEN-----"; base64 -w0 "$OUT/screen-small.jpg"; echo; echo "-----END SCREEN-----"; }
+fi
+
 echo "== logs"
 adb logcat -d -v threadtime > "$OUT/logcat-full.txt" 2>/dev/null || true
 grep -E "FATAL EXCEPTION|AndroidRuntime|ReactNativeJS|ReactNative|ExpoModulesCore|Expo|$PKG|libc|DEBUG|SIGSEGV|SIGABRT|died|Force finishing|has crashed|ANR " "$OUT/logcat-full.txt" > "$OUT/logcat-app.txt" || true
@@ -64,6 +74,9 @@ if [ -s "$OUT/fatal.txt" ]; then
   cat "$OUT/fatal.txt"
   echo "::endgroup::"
 fi
+echo "::group::App log lines (first 200)"
+head -200 "$OUT/logcat-app.txt"
+echo "::endgroup::"
 
 if [ -z "$PID" ]; then
   echo "::error::$PKG is not running after launch — see fatal.txt / logcat-app.txt in the smoke artifact"

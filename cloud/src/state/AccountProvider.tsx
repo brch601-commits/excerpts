@@ -9,6 +9,7 @@ import { recordError } from '@/services/crashLog';
 import { cancelNotification, scheduleEndOfDayPrompt, scheduleMorningPrompt, scheduleTaskReminder } from '@/services/notifications';
 import { listPartners, type Partner } from '@/services/partners';
 import { isPremiumActive } from '@/services/premium';
+import { markStep } from '@/services/startup';
 import { getSupabase, isCloudConfigured } from '@/services/supabase';
 import { registerBackgroundSync, unregisterBackgroundSync } from '@/sync/background';
 import { eraseLocalData, getSyncState, queueFullPush, setSyncState } from '@/sync/engine';
@@ -55,6 +56,7 @@ interface AccountContextValue {
 const AccountContext = createContext<AccountContextValue | null>(null);
 
 const PROFILE_REFRESH_MS = 5 * 60 * 1000;
+const SESSION_WAIT_MS = 6_000;
 
 export function AccountProvider({ children }: { children: React.ReactNode }) {
   const db = useSQLiteContext();
@@ -101,25 +103,43 @@ export function AccountProvider({ children }: { children: React.ReactNode }) {
 
   /* ---------------------------------------------------------- session */
   useEffect(() => {
-    if (!configured) return undefined;
+    if (!configured) {
+      markStep('account', 'ok');
+      return undefined;
+    }
     let cancelled = false;
-    getSession()
+    // Reading the cached session is local, but an expired token triggers a refresh over
+    // the network; never let that hold the first screen for more than a few seconds —
+    // onAuthStateChange delivers the session whenever it does arrive.
+    const timeout = new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), SESSION_WAIT_MS));
+    Promise.race([getSession(), timeout])
       .then((s) => {
         if (cancelled) return;
-        setSession(s);
+        if (s !== 'timeout') setSession(s);
         setReady(true);
+        markStep('account', 'ok');
       })
       .catch((e) => {
+        // A cached session that cannot be read is not fatal: the app opens signed out.
         recordError(e, 'getSession');
         setReady(true);
+        markStep('account', 'ok');
       });
-    const { data: sub } = getSupabase().auth.onAuthStateChange((event, s) => {
-      setSession(s);
-      if (event === 'PASSWORD_RECOVERY') setRecovery(true);
-    });
+    let unsubscribe: (() => void) | null = null;
+    try {
+      const { data: sub } = getSupabase().auth.onAuthStateChange((event, s) => {
+        setSession(s);
+        if (event === 'PASSWORD_RECOVERY') setRecovery(true);
+      });
+      unsubscribe = () => sub.subscription.unsubscribe();
+    } catch (e) {
+      recordError(e, 'onAuthStateChange');
+      setReady(true);
+      markStep('account', 'failed', e);
+    }
     return () => {
       cancelled = true;
-      sub.subscription.unsubscribe();
+      unsubscribe?.();
     };
   }, [configured]);
 

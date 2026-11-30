@@ -1,6 +1,6 @@
 import { Stack, useRouter } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
-import { SQLiteProvider, useSQLiteContext } from 'expo-sqlite';
+import { SQLiteProvider, useSQLiteContext, type SQLiteDatabase } from 'expo-sqlite';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useRef } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -8,6 +8,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { CelebrationProvider } from '@/components/celebration/CelebrationProvider';
 import { LockScreen, PrivacyCurtain } from '@/components/LockScreen';
+import { StartupGate } from '@/components/StartupGate';
 import { DATABASE_NAME, initializeDatabase } from '@/db/client';
 import { getGratitude } from '@/db/repositories/gratitude';
 import { useGlobalTimerAlerts } from '@/hooks/useGlobalTimerAlerts';
@@ -17,6 +18,7 @@ import { currentMonthKey } from '@/services/fortress';
 import { cleanupOrphanedMedia, ensureMediaDirectories } from '@/services/media';
 import { scheduleEndOfDayPrompt, scheduleFortressPrompt, scheduleMorningPrompt } from '@/services/notifications';
 import { getTodaysQuote } from '@/services/quoteRotation';
+import { expectStartupSteps, markStartupDone, markStep } from '@/services/startup';
 import { AppProvider, useApp } from '@/state/AppProvider';
 import { LockProvider, useLock } from '@/state/LockProvider';
 import { ThemeProvider, useTheme } from '@/theme/ThemeProvider';
@@ -24,6 +26,20 @@ import { combineDateAndTime } from '@/utils/dates';
 
 SplashScreen.preventAutoHideAsync().catch(() => undefined);
 installCrashLogger();
+expectStartupSteps(['database', 'settings']);
+
+/** Database step of start-up: reports to the StartupGate and releases the connection on failure. */
+async function openDatabaseStep(db: SQLiteDatabase): Promise<void> {
+  try {
+    await initializeDatabase(db);
+    markStep('database', 'ok');
+  } catch (e) {
+    markStep('database', 'failed', e);
+    recordError(e, 'database');
+    await db.closeAsync().catch(() => undefined);
+    throw e;
+  }
+}
 
 export const unstable_settings = {
   anchor: '(tabs)',
@@ -64,17 +80,19 @@ export function ErrorBoundary({ error, retry }: { error: Error; retry: () => Pro
 export default function RootLayout() {
   return (
     <SafeAreaProvider>
-      <SQLiteProvider databaseName={DATABASE_NAME} onInit={initializeDatabase}>
-        <AppProvider>
-          <ThemeProvider>
-            <LockProvider>
-              <CelebrationProvider>
-                <RootNavigator />
-              </CelebrationProvider>
-            </LockProvider>
-          </ThemeProvider>
-        </AppProvider>
-      </SQLiteProvider>
+      <StartupGate appName="Excerpts">
+        <SQLiteProvider databaseName={DATABASE_NAME} onInit={openDatabaseStep}>
+          <AppProvider>
+            <ThemeProvider>
+              <LockProvider>
+                <CelebrationProvider>
+                  <RootNavigator />
+                </CelebrationProvider>
+              </LockProvider>
+            </ThemeProvider>
+          </AppProvider>
+        </SQLiteProvider>
+      </StartupGate>
     </SafeAreaProvider>
   );
 }
@@ -85,7 +103,9 @@ function RootNavigator() {
   const { ready } = useApp();
 
   useEffect(() => {
-    if (ready) SplashScreen.hideAsync().catch(() => undefined);
+    if (!ready) return;
+    markStartupDone();
+    SplashScreen.hideAsync().catch(() => undefined);
   }, [ready]);
 
   useNotificationRouting();

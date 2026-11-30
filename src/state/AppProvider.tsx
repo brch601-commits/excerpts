@@ -12,8 +12,10 @@ import { AppState, type AppStateStatus } from 'react-native';
 
 import { getProfile } from '@/db/repositories/profile';
 import { loadSettings, saveSettings } from '@/db/repositories/settings';
+import { recordError } from '@/services/crashLog';
 import { setHapticsEnabled } from '@/services/haptics';
 import { cancelNotification, configureNotifications, scheduleEndOfDayPrompt, scheduleFortressPrompt, scheduleMorningPrompt } from '@/services/notifications';
+import { markStep } from '@/services/startup';
 import type { AppSettings, DateKey, UserProfile } from '@/types';
 import { msUntilNextMidnight, todayKey } from '@/utils/dates';
 
@@ -86,13 +88,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const [p, s] = await Promise.all([getProfile(db), loadSettings(db)]);
-      if (cancelled) return;
-      setProfile(p);
-      setSettings(s);
-      setHapticsEnabled(s.haptics_enabled);
-      setReady(true);
-      configureNotifications().catch(() => undefined);
+      try {
+        const [p, s] = await Promise.all([getProfile(db), loadSettings(db)]);
+        if (cancelled) return;
+        setProfile(p);
+        setSettings(s);
+        setHapticsEnabled(s.haptics_enabled);
+        setReady(true);
+        markStep('settings', 'ok');
+        configureNotifications().catch(() => undefined);
+      } catch (e) {
+        // Reported to the StartupGate, which shows the error instead of an endless splash.
+        markStep('settings', 'failed', e);
+        recordError(e, 'settings');
+      }
     })();
     return () => {
       cancelled = true;
