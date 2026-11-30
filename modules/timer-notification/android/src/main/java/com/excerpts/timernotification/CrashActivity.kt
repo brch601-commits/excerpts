@@ -42,7 +42,7 @@ class CrashActivity : Activity() {
     report = intent?.getStringExtra(EXTRA_REPORT)
       ?: CrashGuard.readSavedReport(this)
       ?: "No details were recorded."
-    val appName = try { applicationInfo.loadLabel(packageManager).toString() } catch (_: Throwable) { "Excerpts" }
+    val appName = try { applicationInfo.loadLabel(packageManager).toString() } catch (ignored: Throwable) { "Excerpts" }
 
     val root = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
@@ -98,7 +98,7 @@ class CrashActivity : Activity() {
       val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
       clipboard.setPrimaryClip(ClipData.newPlainText("Crash report", report))
       Toast.makeText(this, "Copied — paste it into a message to the developer", Toast.LENGTH_SHORT).show()
-    } catch (_: Throwable) {
+    } catch (ignored: Throwable) {
       Toast.makeText(this, "Could not copy; select the text instead", Toast.LENGTH_SHORT).show()
     }
   }
@@ -111,7 +111,7 @@ class CrashActivity : Activity() {
         putExtra(Intent.EXTRA_TEXT, report)
       }
       startActivity(Intent.createChooser(send, "Share crash report"))
-    } catch (_: Throwable) {
+    } catch (ignored: Throwable) {
       copy()
     }
   }
@@ -123,7 +123,7 @@ class CrashActivity : Activity() {
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         startActivity(launch)
       }
-    } catch (_: Throwable) {
+    } catch (ignored: Throwable) {
       // fall through: just close
     }
     finish()

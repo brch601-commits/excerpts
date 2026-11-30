@@ -147,7 +147,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       {
         photosPermission: 'Excerpts copies the photos you pick into its private storage.',
         cameraPermission: 'Excerpts uses the camera to add photos to your journal.',
-        microphonePermission: false,
+        // Do NOT set microphonePermission: false here — the image-picker plugin
+        // then strips android.permission.RECORD_AUDIO from the whole manifest
+        // (tools:node="remove"), and voice notes can never get the permission.
+        microphonePermission: 'Excerpts uses the microphone when you record a video for your journal.',
       },
     ],
     [

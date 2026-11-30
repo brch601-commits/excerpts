@@ -14,7 +14,7 @@ class CrashGuardProvider : ContentProvider() {
   override fun onCreate(): Boolean {
     try {
       context?.let { CrashGuard.install(it) }
-    } catch (_: Throwable) {
+    } catch (ignored: Throwable) {
       // Never let diagnostics break the launch.
     }
     return true

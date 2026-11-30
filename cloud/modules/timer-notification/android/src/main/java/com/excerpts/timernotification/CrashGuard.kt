@@ -70,19 +70,19 @@ object CrashGuard {
   fun readSavedReport(context: Context): String? = try {
     val f = reportFile(context)
     if (f.exists()) f.readText() else null
-  } catch (_: Throwable) {
+  } catch (ignored: Throwable) {
     null
   }
 
   private fun buildReport(app: Context, thread: Thread, throwable: Throwable): String {
     val sb = StringBuilder()
-    val label = try { app.applicationInfo.loadLabel(app.packageManager).toString() } catch (_: Throwable) { app.packageName }
+    val label = try { app.applicationInfo.loadLabel(app.packageManager).toString() } catch (ignored: Throwable) { app.packageName }
     val version = try {
       val info = app.packageManager.getPackageInfo(app.packageName, 0)
       @Suppress("DEPRECATION")
       val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode else info.versionCode.toLong()
       "${info.versionName} ($code)"
-    } catch (_: Throwable) { "?" }
+    } catch (ignored: Throwable) { "?" }
     val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US).format(Date())
     sb.append("$label crash report\n")
     sb.append("Time: $time\n")
@@ -94,7 +94,7 @@ object CrashGuard {
     val js = try {
       val f = File(app.filesDir, JS_LOG_NAME)
       if (f.exists()) f.readText() else ""
-    } catch (_: Throwable) { "" }
+    } catch (ignored: Throwable) { "" }
     if (js.isNotBlank()) {
       sb.append("\n\n--- Earlier JavaScript errors (last-error.txt) ---\n")
       sb.append(js.takeLast(6_000))
@@ -129,5 +129,5 @@ object CrashGuard {
       val manager = app.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
       manager.runningAppProcesses?.firstOrNull { it.pid == pid }?.processName ?: "?"
     }
-  } catch (_: Throwable) { "?" }
+  } catch (ignored: Throwable) { "?" }
 }
