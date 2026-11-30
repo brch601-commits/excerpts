@@ -178,7 +178,7 @@ export async function countAttachmentsPerNote(db: SQLiteDatabase): Promise<Map<n
   const map = new Map<number, { audio: number; image: number }>();
   rows.forEach((r) => {
     const entry = map.get(r.note_id) ?? { audio: 0, image: 0 };
-    entry[r.type] = r.n;
+    if (r.type === 'audio' || r.type === 'image') entry[r.type] = r.n;
     map.set(r.note_id, entry);
   });
   return map;

@@ -34,6 +34,9 @@ export function TaskRow({ task, now, onToggleComplete, onToggleTimer, onComplete
   else meta.push('Stopwatch');
   if (task.reminder_at) meta.push(`Alarm ${formatClock(task.reminder_at)}`);
   if (done && task.overtime_seconds > 0) meta.push(`Over by ${formatDuration(task.overtime_seconds)}`);
+  if (task.joint_pair_id) meta.push('Joint');
+  else if (task.shared_with_partner) meta.push('Shared');
+  if (done && task.completed_by) meta.push(`Ticked by ${task.completed_by}`);
 
   return (
     <Pressable

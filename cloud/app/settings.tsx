@@ -228,6 +228,8 @@ export default function SettingsScreen() {
             <Button label="Account" size="sm" variant="secondary" onPress={() => router.push('/account')} />,
           )}
           {row(account.isPremium ? 'Plan' : 'Get Plus', account.isPremium ? 'Extend or review your plan.' : 'Background sync, all your devices, restore on a new phone.', <Button label={account.isPremium ? 'Plans' : 'See plans'} size="sm" variant={account.isPremium ? 'secondary' : 'primary'} onPress={() => router.push('/pricing')} />)}
+          {row('Accountability partners', account.partners.length > 0 ? `${account.partners.length} partner${account.partners.length === 1 ? '' : 's'} · choose what each may see` : 'Add someone by email or QR code (Plus).', <Button label="Partners" size="sm" variant="secondary" onPress={() => router.push('/partners')} />)}
+          {row('Keep journal videos on this phone', settings.keep_videos_local ? 'On: videos stay on the phone after upload (uses space).' : 'Off: once a video is in the cloud it streams from there and the local copy is removed.', toggle(settings.keep_videos_local, (v) => updateSettings({ keep_videos_local: v })))}
         </View>,
       )}
 

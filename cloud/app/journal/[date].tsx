@@ -5,6 +5,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Pressable, TextInput, View } from 'react-native';
 
 import { AudioClip } from '@/components/media/AudioClip';
+import { VideoTile } from '@/components/media/VideoTile';
 import { AudioRecorderSheet } from '@/components/media/AudioRecorderSheet';
 import { PhotoGrid } from '@/components/media/PhotoGrid';
 import { Button, IconButton } from '@/components/ui/Button';
@@ -25,7 +26,7 @@ import {
 import { hapticSuccess, hapticWarning } from '@/services/haptics';
 import { deleteMediaFile, deleteMediaFiles } from '@/services/media';
 import { prepareMicrophone } from '@/services/microphone';
-import { choosePhotoSource } from '@/services/photos';
+import { choosePhotoSource, chooseVideoSource } from '@/services/photos';
 import { useApp } from '@/state/AppProvider';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { DailyGratitude, DateKey, JournalEntry, JournalMedia } from '@/types';
@@ -102,8 +103,17 @@ export default function JournalDayScreen() {
     });
   };
 
+  const attachVideo = (entryId: number | null) => {
+    chooseVideoSource(async (relativePath, durationSeconds) => {
+      const id = await entryForMedia(entryId);
+      await addJournalMedia(db, { journal_entry_id: id, type: 'video', local_uri: relativePath, duration_seconds: durationSeconds });
+      bumpData();
+      await load();
+    });
+  };
+
   const removeMedia = (item: JournalMedia) => {
-    Alert.alert(item.type === 'audio' ? 'Delete recording?' : 'Delete photo?', 'This file will be removed from this phone.', [
+    Alert.alert(item.type === 'audio' ? 'Delete recording?' : item.type === 'video' ? 'Delete video?' : 'Delete photo?', item.type === 'video' ? 'The video will be removed from this entry on every device.' : 'This file will be removed from this phone.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
@@ -172,6 +182,7 @@ export default function JournalDayScreen() {
         const items = media.get(entry.id) ?? [];
         const audio = items.filter((m) => m.type === 'audio');
         const photos = items.filter((m) => m.type === 'image');
+        const videos = items.filter((m) => m.type === 'video');
         const isEditing = editing?.id === entry.id;
         return (
           <Card key={entry.id} padding={14} onLongPress={() => setMenuEntry(entry)}>
@@ -226,11 +237,19 @@ export default function JournalDayScreen() {
                 <PhotoGrid photos={photos.map((p) => ({ id: p.id, relativePath: p.local_uri }))} onDelete={(p) => { const m = photos.find((x) => x.id === p.id); if (m) removeMedia(m); }} />
               </View>
             ) : null}
+            {videos.length > 0 ? (
+              <View style={{ gap: 8, marginTop: 10 }}>
+                {videos.map((v) => (
+                  <VideoTile key={v.id} rowUuid={v.uuid ?? null} relativePath={v.local_uri} durationSeconds={v.duration_seconds} onDelete={() => removeMedia(v)} />
+                ))}
+              </View>
+            ) : null}
 
             {!isEditing ? (
               <View style={{ flexDirection: 'row', gap: 6, marginTop: 10 }}>
                 <IconButton icon="mic" size={34} onPress={() => openRecorder(entry.id)} accessibilityLabel="Add voice recording to this entry" />
                 <IconButton icon="camera" size={34} onPress={() => attachPhoto(entry.id)} accessibilityLabel="Add photo to this entry" />
+                <IconButton icon="video" size={34} onPress={() => attachVideo(entry.id)} accessibilityLabel="Add video to this entry" />
                 <IconButton icon="edit-2" size={34} onPress={() => { setEditing(entry); setEditText(entry.text_content); }} accessibilityLabel="Edit entry" />
               </View>
             ) : null}
@@ -254,6 +273,7 @@ export default function JournalDayScreen() {
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10 }}>
           <IconButton icon="mic" size={40} onPress={() => openRecorder(-1)} accessibilityLabel="Record voice entry" />
           <IconButton icon="camera" size={40} onPress={() => attachPhoto(null)} accessibilityLabel="Add photo entry" />
+          <IconButton icon="video" size={40} onPress={() => attachVideo(null)} accessibilityLabel="Add video entry" />
           <View style={{ flex: 1 }} />
           <Button label="Save entry" icon="check" onPress={saveDraft} loading={saving} disabled={!draft.trim()} />
         </View>
@@ -307,6 +327,7 @@ export default function JournalDayScreen() {
                 { key: 'edit', label: 'Edit text', icon: 'edit-2', onPress: () => { setEditing(menuEntry); setEditText(menuEntry.text_content); } },
                 { key: 'audio', label: 'Add voice recording', icon: 'mic', onPress: () => openRecorder(menuEntry.id) },
                 { key: 'photo', label: 'Add photo', icon: 'camera', onPress: () => attachPhoto(menuEntry.id) },
+                { key: 'video', label: 'Add video', icon: 'video', onPress: () => attachVideo(menuEntry.id) },
                 { key: 'delete', label: 'Delete entry', icon: 'trash-2', destructive: true, onPress: () => confirmDeleteEntry(menuEntry) },
               ]
             : []

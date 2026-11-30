@@ -2,18 +2,19 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { Directory, File, Paths } from 'expo-file-system';
 
 import type { PushRow, ServerRow, SyncFiles, SyncServer } from '@/sync/engine';
+import type { SyncScope } from '@/sync/tables';
 
 /** The real server: two RPCs for rows, the `media` bucket for files. */
 export function createSupabaseSyncServer(supabase: SupabaseClient): SyncServer {
   return {
-    async push(rows: PushRow[]) {
-      const { data, error } = await supabase.rpc('sync_push', { rows });
+    async push(rows: PushRow[], scope: SyncScope) {
+      const { data, error } = await supabase.rpc(scope === 'joint' ? 'joint_push' : 'sync_push', { rows });
       if (error) throw new Error(friendlySyncError(error.message));
       const out = (data ?? {}) as { accepted?: number; rejected?: ServerRow[] };
       return { accepted: out.accepted ?? 0, rejected: out.rejected ?? [] };
     },
-    async pull(since: string, limit: number) {
-      const { data, error } = await supabase.rpc('sync_pull', { since, page_size: limit });
+    async pull(since: string, limit: number, scope: SyncScope) {
+      const { data, error } = await supabase.rpc(scope === 'joint' ? 'joint_pull' : 'sync_pull', { since, page_size: limit });
       if (error) throw new Error(friendlySyncError(error.message));
       return (data ?? []) as ServerRow[];
     },
@@ -52,7 +53,18 @@ export const localFiles: SyncFiles = {
       return false;
     }
   },
+  remove(relativePath: string) {
+    const f = new File(Paths.document, relativePath);
+    if (f.exists) f.delete();
+  },
 };
+
+/** A short-lived URL to stream a cloud-only file (e.g. a journal video) from the private bucket. */
+export async function signedMediaUrl(supabase: SupabaseClient, remotePath: string, seconds = 3600): Promise<string> {
+  const { data, error } = await supabase.storage.from('media').createSignedUrl(remotePath, seconds);
+  if (error || !data?.signedUrl) throw new Error(friendlySyncError(error?.message ?? 'no signed url'));
+  return data.signedUrl;
+}
 
 function mimeOf(path: string): string {
   const ext = (path.split('.').pop() ?? '').toLowerCase();

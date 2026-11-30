@@ -50,6 +50,7 @@ export interface JournalDayRow {
   last_at: string;
   audio_count: number;
   image_count: number;
+  video_count: number;
   has_gratitude: number;
 }
 
@@ -66,6 +67,8 @@ export async function listJournalTimeline(db: SQLiteDatabase, limit = 120): Prom
          WHERE e.date = j.date AND m.type = 'audio') AS audio_count,
        (SELECT COUNT(*) FROM journal_media m JOIN journal_entries e ON e.id = m.journal_entry_id
          WHERE e.date = j.date AND m.type = 'image') AS image_count,
+       (SELECT COUNT(*) FROM journal_media m JOIN journal_entries e ON e.id = m.journal_entry_id
+         WHERE e.date = j.date AND m.type = 'video') AS video_count,
        EXISTS (SELECT 1 FROM daily_gratitude g WHERE g.date = j.date) AS has_gratitude
      FROM journal_entries j
      WHERE LENGTH(TRIM(j.text_content)) > 0

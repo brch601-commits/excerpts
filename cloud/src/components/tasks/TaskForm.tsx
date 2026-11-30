@@ -7,11 +7,13 @@ import { ClockPicker, TimeAllocationPicker } from '@/components/ui/Pickers';
 import { Sheet } from '@/components/ui/Sheet';
 import { TextField } from '@/components/ui/TextField';
 import { Txt } from '@/components/ui/Typography';
+import { SharingPicker } from '@/components/tasks/SharingPicker';
 import { createTask, updateTask } from '@/db/repositories/tasks';
 import { ensureNotificationPermission } from '@/services/notifications';
 import { syncTaskReminder } from '@/services/timers';
+import { useAccount } from '@/state/AccountProvider';
 import { useTheme } from '@/theme/ThemeProvider';
-import type { DateKey, Task } from '@/types';
+import type { DateKey, Task, TaskSharing } from '@/types';
 import { combineDateAndTime, formatDayLabel, toTimeString } from '@/utils/dates';
 
 interface TaskFormProps {
@@ -22,11 +24,16 @@ interface TaskFormProps {
   task?: Task | null;
   /** Pre-fill the title (used when turning a quote into a task). */
   initialTitle?: string;
+  /** Open the form already set to the joint list of this pair. */
+  jointPairId?: string | null;
 }
 
-export function TaskForm({ visible, onClose, onSaved, date, task, initialTitle }: TaskFormProps) {
+export function TaskForm({ visible, onClose, onSaved, date, task, initialTitle, jointPairId }: TaskFormProps) {
   const db = useSQLiteContext();
   const theme = useTheme();
+  const { partners, isPremium } = useAccount();
+  const [sharing, setSharing] = useState<TaskSharing>('private');
+  const [pairId, setPairId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [notes, setNotes] = useState('');
   const [allocated, setAllocated] = useState(30 * 60);
@@ -42,6 +49,8 @@ export function TaskForm({ visible, onClose, onSaved, date, task, initialTitle }
       setTitle(task.title);
       setNotes(task.notes ?? '');
       setAllocated(task.allocated_seconds);
+      setSharing(task.joint_pair_id ? 'joint' : task.shared_with_partner ? 'shared' : 'private');
+      setPairId(task.joint_pair_id ?? null);
       if (task.reminder_at) {
         setReminderOn(true);
         setReminderTime(toTimeString(new Date(task.reminder_at)));
@@ -55,8 +64,10 @@ export function TaskForm({ visible, onClose, onSaved, date, task, initialTitle }
       setAllocated(30 * 60);
       setReminderOn(false);
       setReminderTime('09:00');
+      setSharing(jointPairId ? 'joint' : 'private');
+      setPairId(jointPairId ?? null);
     }
-  }, [visible, task, initialTitle]);
+  }, [visible, task, initialTitle, jointPairId]);
 
   const save = async () => {
     const trimmed = title.trim();
@@ -72,6 +83,8 @@ export function TaskForm({ visible, onClose, onSaved, date, task, initialTitle }
         reminderAt = when.toISOString();
         await ensureNotificationPermission();
       }
+      const share = isPremium && sharing !== 'private';
+      const joint = isPremium && sharing === 'joint' && pairId ? pairId : null;
       let saved: Task | null;
       if (task) {
         await updateTask(db, task.id, {
@@ -79,11 +92,13 @@ export function TaskForm({ visible, onClose, onSaved, date, task, initialTitle }
           notes,
           allocated_seconds: allocated,
           reminder_at: reminderAt,
+          shared_with_partner: share,
+          joint_pair_id: joint,
         });
         await syncTaskReminder(db, task.id);
-        saved = { ...task, title: trimmed, notes, allocated_seconds: allocated, reminder_at: reminderAt };
+        saved = { ...task, title: trimmed, notes, allocated_seconds: allocated, reminder_at: reminderAt, shared_with_partner: share ? 1 : 0, joint_pair_id: joint };
       } else {
-        saved = await createTask(db, { date, title: trimmed, notes, allocated_seconds: allocated, reminder_at: reminderAt });
+        saved = await createTask(db, { date, title: trimmed, notes, allocated_seconds: allocated, reminder_at: reminderAt, shared_with_partner: share, joint_pair_id: joint });
         await syncTaskReminder(db, saved.id);
       }
       onSaved(saved);
@@ -107,6 +122,9 @@ export function TaskForm({ visible, onClose, onSaved, date, task, initialTitle }
       </Txt>
       <TextField label="Title" value={title} onChangeText={setTitle} placeholder="What needs doing?" autoFocus={!task} error={error ?? undefined} returnKeyType="done" />
       <TextField label="Notes (optional)" value={notes} onChangeText={setNotes} placeholder="Details, links, checklist…" multiline />
+      {isPremium && partners.length > 0 ? (
+        <SharingPicker partners={partners} sharing={sharing} pairId={pairId} onChange={(next, pair) => { setSharing(next); setPairId(pair); }} />
+      ) : null}
       <View style={{ gap: 10 }}>
         <Txt variant="label" tone="secondary">
           Time allocated

@@ -1,6 +1,6 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-import { SYNC_TABLES, SYNC_TABLE_BY_NAME, type SyncTable } from '@/sync/tables';
+import { SYNC_TABLES, SYNC_TABLE_BY_NAME, type SyncScope, type SyncTable } from '@/sync/tables';
 
 /**
  * Local-first sync.
@@ -33,6 +33,9 @@ export interface PushRow {
   deleted: boolean;
 }
 
+export const SCOPES: SyncScope[] = ['user', 'joint'];
+const cursorKey = (scope: SyncScope) => (scope === 'user' ? 'pull_cursor' : 'pull_cursor_joint');
+
 export interface ServerRow {
   table_name: string;
   row_uuid: string;
@@ -43,19 +46,24 @@ export interface ServerRow {
 }
 
 export interface SyncServer {
-  push(rows: PushRow[]): Promise<{ accepted: number; rejected: ServerRow[] }>;
-  pull(since: string, limit: number): Promise<ServerRow[]>;
+  /** scope 'user': the account's own rows; 'joint': rows shared with a partner (pair). */
+  push(rows: PushRow[], scope: SyncScope): Promise<{ accepted: number; rejected: ServerRow[] }>;
+  pull(since: string, limit: number, scope: SyncScope): Promise<ServerRow[]>;
   uploadMedia(remotePath: string, localRelativePath: string): Promise<void>;
   downloadMedia(remotePath: string, localRelativePath: string): Promise<void>;
 }
 
 export interface SyncFiles {
   exists(relativePath: string): boolean;
+  /** Removes a local copy (used for journal videos once they are safely in the cloud). */
+  remove?(relativePath: string): void;
 }
 
 export interface SyncHooks {
   /** Called inside the apply transaction for tasks that arrived with a future reminder and no local notification. */
   scheduleReminder?: (task: { id: number; title: string; reminder_at: string }) => Promise<string | null>;
+  /** When true, a journal video's local file is deleted right after it has been uploaded (it streams from the cloud). */
+  discardUploadedVideos?: () => boolean;
 }
 
 export interface SyncDeps {
@@ -135,18 +143,19 @@ interface ChangeEntry {
   row_uuid: string;
   op: 'upsert' | 'delete';
   changed_at: string;
+  scope: SyncScope;
 }
 
 async function pushChanges(deps: SyncDeps, report: SyncReport): Promise<void> {
   const { db, server, files, userId } = deps;
-  const entries = await db.getAllAsync<ChangeEntry>('SELECT id, table_name, row_uuid, op, changed_at FROM sync_changes ORDER BY id ASC LIMIT 5000');
+  const entries = await db.getAllAsync<ChangeEntry>('SELECT id, table_name, row_uuid, op, changed_at, scope FROM sync_changes ORDER BY id ASC LIMIT 5000');
   if (entries.length === 0) return;
 
-  // Collapse to the latest entry per row; remember every id so the log can be trimmed.
+  // Collapse to the latest entry per row and scope; remember every id so the log can be trimmed.
   const latest = new Map<string, ChangeEntry>();
   const idsByKey = new Map<string, number[]>();
   for (const e of entries) {
-    const key = `${e.table_name}:${e.row_uuid}`;
+    const key = `${e.scope}|${e.table_name}:${e.row_uuid}`;
     latest.set(key, e);
     const ids = idsByKey.get(key) ?? [];
     ids.push(e.id);
@@ -159,11 +168,12 @@ async function pushChanges(deps: SyncDeps, report: SyncReport): Promise<void> {
 
   const rows: PushRow[] = [];
   const keysInBatch: string[] = [];
+  const scopesInBatch: SyncScope[] = [];
   const skipKeys = new Set<string>(); // e.g. media not uploaded yet — keep in the log
 
   for (const e of sorted) {
     const cfg = SYNC_TABLE_BY_NAME[e.table_name];
-    const key = `${e.table_name}:${e.row_uuid}`;
+    const key = `${e.scope}|${e.table_name}:${e.row_uuid}`;
     if (!cfg) {
       skipKeys.add(key);
       continue;
@@ -171,6 +181,7 @@ async function pushChanges(deps: SyncDeps, report: SyncReport): Promise<void> {
     if (e.op === 'delete') {
       rows.push({ table_name: e.table_name, row_uuid: e.row_uuid, data: null, updated_at: e.changed_at, deleted: true });
       keysInBatch.push(key);
+      scopesInBatch.push(e.scope);
       continue;
     }
     const row = await db.getFirstAsync<Record<string, unknown>>(`SELECT * FROM ${cfg.name} WHERE uuid = ?`, [e.row_uuid]);
@@ -178,6 +189,16 @@ async function pushChanges(deps: SyncDeps, report: SyncReport): Promise<void> {
       // Deleted after the change was logged (the delete entry follows, or the row never synced).
       rows.push({ table_name: e.table_name, row_uuid: e.row_uuid, data: null, updated_at: e.changed_at, deleted: true });
       keysInBatch.push(key);
+      scopesInBatch.push(e.scope);
+      continue;
+    }
+    // The row may have changed scope since the entry was logged (e.g. made joint, then private
+    // again): the trigger logged a delete for the old scope, so only push it in its current scope.
+    const currentScope: SyncScope = cfg.scopeExpr ? (row.joint_pair_id ? 'joint' : 'user') : 'user';
+    if (currentScope !== e.scope) {
+      skipKeys.add(key);
+      // Drop the stale entry: the current scope has its own entry.
+      for (const id of idsByKey.get(key) ?? []) await db.runAsync('DELETE FROM sync_changes WHERE id = ?', [id]);
       continue;
     }
     const data = await serializeRow(db, cfg, row);
@@ -205,6 +226,14 @@ async function pushChanges(deps: SyncDeps, report: SyncReport): Promise<void> {
                ON CONFLICT(row_table, row_uuid) DO UPDATE SET uploaded = 1, downloaded = 1, remote_path = excluded.remote_path, local_uri = excluded.local_uri`,
               [cfg.name, e.row_uuid, localUri, remotePath],
             );
+            // Videos are held on the phone only until they are in the cloud.
+            if (row.type === 'video' && deps.hooks?.discardUploadedVideos?.() && files.remove) {
+              try {
+                files.remove(localUri);
+              } catch {
+                /* keep the copy */
+              }
+            }
           } catch (err) {
             report.errors.push(`upload ${cfg.name}/${e.row_uuid}: ${messageOf(err)}`);
             skipKeys.add(key);
@@ -216,23 +245,24 @@ async function pushChanges(deps: SyncDeps, report: SyncReport): Promise<void> {
     }
     rows.push({ table_name: e.table_name, row_uuid: e.row_uuid, data, updated_at: e.changed_at, deleted: false });
     keysInBatch.push(key);
+    scopesInBatch.push(e.scope);
   }
 
-  for (let i = 0; i < rows.length; i += PUSH_BATCH) {
-    const batch = rows.slice(i, i + PUSH_BATCH);
-    const batchKeys = keysInBatch.slice(i, i + PUSH_BATCH);
-    const result = await server.push(batch);
-    report.pushed += batch.length;
-    const ids = batchKeys.flatMap((k) => idsByKey.get(k) ?? []);
-    if (ids.length > 0) {
+  for (const scope of SCOPES) {
+    const scoped = rows.map((r, i) => ({ r, key: keysInBatch[i] })).filter((_, i) => scopesInBatch[i] === scope);
+    for (let i = 0; i < scoped.length; i += PUSH_BATCH) {
+      const batch = scoped.slice(i, i + PUSH_BATCH);
+      const result = await server.push(batch.map((b) => b.r), scope);
+      report.pushed += batch.length;
+      const ids = batch.flatMap((b) => idsByKey.get(b.key) ?? []);
       for (let j = 0; j < ids.length; j += 500) {
         const chunk = ids.slice(j, j + 500);
         await db.runAsync(`DELETE FROM sync_changes WHERE id IN (${chunk.map(() => '?').join(',')})`, chunk);
       }
-    }
-    if (result.rejected.length > 0) {
-      report.rejected += result.rejected.length;
-      await applyServerRows(deps, result.rejected, report);
+      if (result.rejected.length > 0) {
+        report.rejected += result.rejected.length;
+        await applyServerRows(deps, result.rejected, report, scope);
+      }
     }
   }
 }
@@ -241,15 +271,17 @@ async function pushChanges(deps: SyncDeps, report: SyncReport): Promise<void> {
 
 async function pullChanges(deps: SyncDeps, report: SyncReport): Promise<void> {
   const { db, server } = deps;
-  let cursor = (await getSyncState(db, 'pull_cursor')) || EPOCH;
-  for (let page = 0; page < 200; page++) {
-    const rows = await server.pull(cursor, PULL_PAGE);
-    if (rows.length === 0) break;
-    report.pulled += rows.length;
-    await applyServerRows(deps, rows, report);
-    cursor = rows.reduce((max, r) => (r.server_updated_at > max ? r.server_updated_at : max), cursor);
-    await setSyncState(db, 'pull_cursor', cursor);
-    if (rows.length < PULL_PAGE) break;
+  for (const scope of SCOPES) {
+    let cursor = (await getSyncState(db, cursorKey(scope))) || EPOCH;
+    for (let page = 0; page < 200; page++) {
+      const rows = await server.pull(cursor, PULL_PAGE, scope);
+      if (rows.length === 0) break;
+      report.pulled += rows.length;
+      await applyServerRows(deps, rows, report, scope);
+      cursor = rows.reduce((max, r) => (r.server_updated_at > max ? r.server_updated_at : max), cursor);
+      await setSyncState(db, cursorKey(scope), cursor);
+      if (rows.length < PULL_PAGE) break;
+    }
   }
   await retryDeferred(deps, report);
 }
@@ -258,7 +290,7 @@ async function pullChanges(deps: SyncDeps, report: SyncReport): Promise<void> {
 
 type ApplyOutcome = 'applied' | 'deleted' | 'deferred' | 'ignored';
 
-async function applyServerRows(deps: SyncDeps, rows: ServerRow[], report: SyncReport): Promise<void> {
+async function applyServerRows(deps: SyncDeps, rows: ServerRow[], report: SyncReport, scope: SyncScope = 'user'): Promise<void> {
   const { db } = deps;
   const order = new Map(SYNC_TABLES.map((t, i) => [t.name, i]));
   const sorted = [...rows].sort((a, b) => {
@@ -273,7 +305,7 @@ async function applyServerRows(deps: SyncDeps, rows: ServerRow[], report: SyncRe
   const touched: string[] = [];
   await db.withTransactionAsync(async () => {
     for (const row of sorted) {
-      const outcome = await applyOne(deps, row);
+      const outcome = await applyOne(deps, row, scope);
       if (outcome === 'applied') report.applied += 1;
       else if (outcome === 'deleted') report.deleted += 1;
       else if (outcome === 'deferred') report.deferred += 1;
@@ -290,13 +322,19 @@ async function applyServerRows(deps: SyncDeps, rows: ServerRow[], report: SyncRe
   });
 }
 
-async function applyOne(deps: SyncDeps, row: ServerRow): Promise<ApplyOutcome> {
+async function applyOne(deps: SyncDeps, row: ServerRow, scope: SyncScope): Promise<ApplyOutcome> {
   const { db } = deps;
   const cfg = SYNC_TABLE_BY_NAME[row.table_name];
   if (!cfg) return 'ignored';
 
   if (row.deleted_at || !row.data) {
     if (cfg.singleton || cfg.name === 'app_settings') return 'ignored';
+    if (cfg.scopeExpr) {
+      // A tombstone only applies to a row that still lives in that scope: a task made
+      // private again leaves a joint tombstone behind that must not delete the private copy.
+      const local = await db.getFirstAsync<{ joint_pair_id: string | null }>(`SELECT joint_pair_id FROM ${cfg.name} WHERE uuid = ?`, [row.row_uuid]);
+      if (local && (local.joint_pair_id ? 'joint' : 'user') !== scope) return 'ignored';
+    }
     await db.runAsync(`DELETE FROM sync_deferred WHERE table_name = ? AND row_uuid = ?`, [cfg.name, row.row_uuid]);
     const res = await db.runAsync(`DELETE FROM ${cfg.name} WHERE uuid = ?`, [row.row_uuid]);
     if (cfg.mediaColumn) await db.runAsync('DELETE FROM sync_media WHERE row_table = ? AND row_uuid = ?', [cfg.name, row.row_uuid]);
@@ -341,8 +379,11 @@ async function applyOne(deps: SyncDeps, row: ServerRow): Promise<ApplyOutcome> {
     return 'applied';
   }
 
-  const cols = [...cfg.columns, ...Object.keys(parentValues)];
-  const values = [...cfg.columns.map((c) => toSql(data[c])), ...Object.values(parentValues)];
+  // Only the columns the payload carries: rows written by an older app version
+  // leave newer columns at their defaults instead of nulling them.
+  const present = cfg.columns.filter((c) => Object.prototype.hasOwnProperty.call(data, c));
+  const cols = [...present, ...Object.keys(parentValues)];
+  const values = [...present.map((c) => toSql(data[c])), ...Object.values(parentValues)];
   const updates = cols.map((c) => `${c} = excluded.${c}`).join(', ');
   await db.runAsync(
     `INSERT INTO ${cfg.name} (uuid, ${cols.join(', ')}) VALUES (?, ${cols.map(() => '?').join(', ')})
@@ -355,7 +396,8 @@ async function applyOne(deps: SyncDeps, row: ServerRow): Promise<ApplyOutcome> {
     // remote_path null means the origin phone never had the file to upload: nothing to fetch.
     const localUri = String(data[cfg.mediaColumn] ?? '');
     const remotePath = data.remote_path;
-    const have = deps.files.exists(localUri) ? 1 : 0;
+    // Photos and voice clips are fetched for offline use; videos stream from the cloud on demand.
+    const have = deps.files.exists(localUri) || data.type === 'video' ? 1 : 0;
     await db.runAsync(
       `INSERT INTO sync_media (row_table, row_uuid, local_uri, remote_path, uploaded, downloaded)
        VALUES (?, ?, ?, ?, 1, ?)
@@ -491,7 +533,7 @@ export async function eraseLocalData(db: SQLiteDatabase): Promise<void> {
       await db.runAsync('DELETE FROM sync_changes');
       await db.runAsync('DELETE FROM sync_deferred');
       await db.runAsync('DELETE FROM sync_media');
-      await db.runAsync(`UPDATE sync_state SET value = '' WHERE key IN ('user_id', 'pull_cursor', 'last_sync_at', 'last_error')`);
+      await db.runAsync(`UPDATE sync_state SET value = '' WHERE key IN ('user_id', 'pull_cursor', 'pull_cursor_joint', 'last_sync_at', 'last_error')`);
     } finally {
       await setSyncState(db, 'applying', '0');
     }
@@ -507,9 +549,10 @@ export async function eraseLocalData(db: SQLiteDatabase): Promise<void> {
 export async function queueFullPush(db: SQLiteDatabase): Promise<void> {
   await db.withTransactionAsync(async () => {
     for (const t of SYNC_TABLES) {
+      const scope = t.scopeExpr ? t.scopeExpr('NEW').replace(/NEW\./g, '') : "'user'";
       await db.runAsync(
-        `INSERT INTO sync_changes (table_name, row_uuid, op, changed_at)
-           SELECT ?, uuid, 'upsert', ${backfillTimestampExpr(t.name)} FROM ${t.name} WHERE uuid IS NOT NULL`,
+        `INSERT INTO sync_changes (table_name, row_uuid, op, changed_at, scope)
+           SELECT ?, uuid, 'upsert', ${backfillTimestampExpr(t.name)}, ${scope} FROM ${t.name} WHERE uuid IS NOT NULL`,
         [t.name],
       );
     }

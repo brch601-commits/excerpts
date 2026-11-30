@@ -42,7 +42,13 @@ export interface Task {
   sort_order: number;
   created_at: string;
   updated_at: string;
+  // Cloud edition — accountability partner
+  shared_with_partner: number; // 0 | 1: partners with level ≥ 1 may see this task (per their level)
+  joint_pair_id: string | null; // set → the task lives in the joint list of that partnership
+  completed_by: string | null; // email/name of the partner who ticked it, if not you
 }
+
+export type TaskSharing = 'private' | 'shared' | 'joint';
 
 export interface TaskTimeLog {
   id: number;
@@ -86,7 +92,7 @@ export interface Note {
   updated_at: string;
 }
 
-export type MediaType = 'audio' | 'image';
+export type MediaType = 'audio' | 'image' | 'video';
 
 export interface NoteAttachment {
   id: number;
@@ -112,6 +118,7 @@ export interface JournalMedia {
   local_uri: string;
   duration_seconds: number | null;
   created_at: string;
+  uuid?: string | null; // cloud edition: sync identity
 }
 
 export interface DailyBudget {
@@ -193,6 +200,8 @@ export interface AppSettings {
   account_email: string;
   account_provider: string; // 'google' | 'apple' | 'email' | ''
   premium_checked_at: string; // ISO datetime of the last plan refresh from the server
+  keep_videos_local: boolean; // keep a copy of journal videos on this phone after upload
+  partner_nudges: boolean; // notify when a partner ticks one of your tasks
 }
 
 export interface DayStats {

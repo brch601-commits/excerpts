@@ -14,6 +14,7 @@ import { getGratitude } from '@/db/repositories/gratitude';
 import { useGlobalTimerAlerts } from '@/hooks/useGlobalTimerAlerts';
 import { useNotificationRouting } from '@/hooks/useNotificationRouting';
 import { completeAuthFromUrl, isAuthUrl, isBillingReturnUrl } from '@/services/account';
+import { codeFromUrl } from '@/services/partners';
 import { installCrashLogger, recordError } from '@/services/crashLog';
 import { currentMonthKey } from '@/services/fortress';
 import { cleanupOrphanedMedia, ensureMediaDirectories } from '@/services/media';
@@ -119,6 +120,10 @@ function RootNavigator() {
         <Stack.Screen name="auth/switch" options={{ animation: 'fade' }} />
         <Stack.Screen name="pricing" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="account" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="partners/index" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="partners/invite" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="partners/[id]" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="partners/joint/[pair]" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="onboarding/welcome" options={{ animation: 'fade' }} />
         <Stack.Screen name="onboarding/setup" />
         <Stack.Screen name="(tabs)" options={{ animation: 'fade' }} />
@@ -205,6 +210,7 @@ function usePostUnlockChores() {
  * the checkout return refreshes the plan.
  */
 function useAuthDeepLinks() {
+  const router = useRouter();
   const { refreshProfile, syncNow } = useAccount();
   const handled = useRef<Set<string>>(new Set());
 
@@ -217,6 +223,9 @@ function useAuthDeepLinks() {
         else if (isBillingReturnUrl(url)) {
           await refreshProfile();
           syncNow().catch(() => undefined);
+        } else {
+          const code = codeFromUrl(url);
+          if (code) router.push({ pathname: '/partners/invite', params: { code } });
         }
       } catch (e) {
         recordError(e, 'deep-link');
@@ -227,7 +236,7 @@ function useAuthDeepLinks() {
       handle(event.url).catch(() => undefined);
     });
     return () => sub.remove();
-  }, [refreshProfile, syncNow]);
+  }, [refreshProfile, syncNow, router]);
 }
 
 /** Sends the user to the screens the account state demands. */

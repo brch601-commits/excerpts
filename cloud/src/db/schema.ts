@@ -1,4 +1,4 @@
-import { syncSchemaStatements } from '@/sync/tables';
+import { partnerUpgradeStatements, syncSchemaStatements } from '@/sync/tables';
 
 /**
  * SQLite schema and migrations for Excerpts.
@@ -230,6 +230,13 @@ export const MIGRATIONS: Migration[] = [
         ('account_provider', ''),
         ('premium_checked_at', '');`,
       ...syncSchemaStatements(),
+    ],
+  },
+  {
+    version: 6,
+    statements: [
+      // Accountability partners (shared / joint tasks) and video in the journal.
+      ...partnerUpgradeStatements(),
     ],
   },
 ];

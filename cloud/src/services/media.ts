@@ -14,6 +14,7 @@ import { uid } from '@/utils/ids';
 const MEDIA_ROOT = 'media';
 const AUDIO_DIR = `${MEDIA_ROOT}/audio`;
 const IMAGE_DIR = `${MEDIA_ROOT}/images`;
+const VIDEO_DIR = `${MEDIA_ROOT}/video`;
 
 function ensureDir(relative: string): Directory {
   const dir = new Directory(Paths.document, relative);
@@ -29,6 +30,7 @@ export function ensureMediaDirectories(): void {
   ensureDir(MEDIA_ROOT);
   ensureDir(AUDIO_DIR);
   ensureDir(IMAGE_DIR);
+  ensureDir(VIDEO_DIR);
 }
 
 /** Absolute file:// URI for a stored relative path. */
@@ -58,6 +60,25 @@ export async function importImage(sourceUri: string): Promise<string> {
   const source = new File(sourceUri);
   const destination = new File(Paths.document, relative);
   await source.copy(destination);
+  return relative;
+}
+
+/**
+ * Moves a recorded / picked video into private storage. It is held there only
+ * until the cloud has it (see the sync engine), unless "keep videos on this
+ * phone" is on.
+ */
+export async function importVideo(sourceUri: string): Promise<string> {
+  ensureMediaDirectories();
+  const ext = extensionOf(sourceUri, '.mp4');
+  const relative = `${VIDEO_DIR}/${uid('vid-')}${ext}`;
+  const source = new File(sourceUri);
+  const destination = new File(Paths.document, relative);
+  try {
+    await source.move(destination);
+  } catch {
+    await source.copy(destination);
+  }
   return relative;
 }
 

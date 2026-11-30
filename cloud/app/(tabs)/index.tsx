@@ -117,6 +117,7 @@ export default function HomeScreen() {
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
           <IconButton icon="grid" onPress={() => router.push('/fortress')} accessibilityLabel="My Gratitude Fortress" />
+          <IconButton icon="users" onPress={() => router.push('/partners')} accessibilityLabel="Accountability partners" />
           <SyncPill />
         </View>
         <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>

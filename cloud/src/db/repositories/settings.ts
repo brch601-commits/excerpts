@@ -34,6 +34,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   account_email: '',
   account_provider: '',
   premium_checked_at: '',
+  keep_videos_local: false,
+  partner_nudges: true,
 };
 
 type SettingKey = keyof AppSettings;

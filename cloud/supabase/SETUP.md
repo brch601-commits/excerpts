@@ -21,6 +21,8 @@ You do this once. Budget 30–45 minutes.
 1. In the left menu open **SQL Editor → New query**.
 2. Paste the whole contents of `cloud/supabase/migrations/0001_init.sql` and press **Run**.
    You should see "Success. No rows returned".
+3. New query again → paste `cloud/supabase/migrations/0002_partners.sql` → **Run**.
+   (Accountability partners, joint lists, and the bigger upload limit for journal videos.)
 
 That creates: `profiles` (who you are, plan status), `sync_rows` (the synced data, one
 row per entry, protected so each user only sees their own), `payments`, the `media`
@@ -130,6 +132,23 @@ sign-in screen says the cloud is not configured.
 4. Install on a second phone, sign in with the same account: everything appears, including
    photos and voice clips.
 
+## Accountability partners (Plus)
+
+Both people need Plus. One creates an invite (Partners → Add a partner): by email — the other
+person sees it in their own Partners screen — or as a code / QR to scan. Each side chooses
+separately what the other may see: **1** progress percentage only, **2** the shared task list,
+**3** the list with tick-off, **4** all that plus a **joint list** whose tasks appear in both
+to-do lists. Only tasks ticked "Share with partner" are ever visible. Everything goes through
+the `partner_*` and `joint_*` functions in `0002_partners.sql`; Row Level Security keeps a
+pair's rows to its two members.
+
+## Journal videos
+
+A video is saved to the entry immediately, held on the phone, and uploaded by the background
+sync (Plus). Once it is in the cloud the local copy is removed (Settings → *Keep journal videos
+on this phone* keeps it) and the tile streams it from the private bucket. The bucket limit is
+raised to 250 MB per file by `0002_partners.sql`; clips recorded in the app are capped at 3 minutes.
+
 ## What the server stores
 
 - `profiles`: email, name, `premium_until`, where the plan came from.
@@ -138,6 +157,8 @@ sign-in screen says the cloud is not configured.
   client's `updated_at` (the newest wins) and a server timestamp used as the sync cursor.
 - `media` bucket: photos and voice clips under `<user id>/…`, readable only by that user.
 - `payments`: one row per confirmed payment (used to make webhooks idempotent).
+- `partner_pairs`, `partner_links`, `partner_invites`: who is partnered with whom and at what level.
+- `joint_rows`: the joint-list tasks of each pair.
 
 Row Level Security means the anon key in the APK can only ever reach the signed-in user's own
 rows. The service role key never leaves the server functions.

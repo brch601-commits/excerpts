@@ -16,6 +16,11 @@ tasks, notes, journal, budgets, gratitude, My Gratitude Fortress), plus:
 - **Account page** with plan status, sync status, "Sync now", export/restore of a backup
   file, sign out (keep or erase local entries) and delete account.
 - The **fingerprint lock is optional** (on by default; Settings → Security).
+- **Accountability partners** (Plus): add by email or QR/code; grant each partner a level —
+  1 progress % only · 2 see the shared list · 3 see and tick off · 4 plus a **joint list**
+  whose tasks appear in both to-do lists. A "Share with partner" tick on each task.
+- **Video in the journal** (Plus): recorded or picked, saved to the entry at once, uploaded in
+  the background, then streamed from the cloud instead of taking space on the phone.
 
 It installs side by side with the offline edition (`com.excerpts.cloud` vs `com.excerpts.app`).
 
@@ -47,6 +52,9 @@ phone A  ──push──▶  Supabase  ◀──push──  phone B
   the `sync_push`/`sync_pull` functions refuse accounts without an active plan.
 - Device-only columns (notification ids) never sync; each device schedules its own
   alarms for tasks that arrive from elsewhere.
+- Tasks with a `joint_pair_id` are logged in the **joint scope** and go to `joint_rows`
+  (visible to both members of the pair) instead of the user's own rows; a task made private
+  again leaves a tombstone in the pair's rows so it disappears from the partner's phone.
 - `src/sync/scheduler.ts` decides *when* (foreground, network back, after changes,
   periodic, manual) and `src/sync/background.ts` registers a 15-minute background task.
 

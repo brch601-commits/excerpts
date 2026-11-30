@@ -34,7 +34,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: IS_DEV ? 'Excerpts Cloud (Dev)' : 'Excerpts Cloud',
   slug: 'excerpts-cloud',
-  version: '1.0.0',
+  version: '1.1.0',
   orientation: 'portrait',
   icon: './assets/images/icon.png',
   scheme: 'excerpts-cloud',
@@ -45,7 +45,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     enabled: false,
     checkAutomatically: 'NEVER',
   },
-  runtimeVersion: '1.0.0',
+  runtimeVersion: '1.1.0',
   extra: {
     supabaseUrl: process.env.EXPO_PUBLIC_SUPABASE_URL ?? '',
     supabaseAnonKey: process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? '',
@@ -66,7 +66,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   android: {
     package: IS_DEV ? 'com.excerpts.cloud.dev' : 'com.excerpts.cloud',
-    versionCode: 1,
+    versionCode: 2,
     adaptiveIcon: {
       foregroundImage: './assets/images/adaptive-icon.png',
       monochromeImage: './assets/images/adaptive-icon-mono.png',
@@ -132,6 +132,14 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       'expo-audio',
       {
         microphonePermission: 'Excerpts uses the microphone to record voice notes.',
+      },
+    ],
+    [
+      'expo-camera',
+      {
+        cameraPermission: 'Excerpts uses the camera to scan a partner\'s QR code and to record journal videos.',
+        microphonePermission: 'Excerpts uses the microphone when you record a journal video.',
+        recordAudioAndroid: true,
       },
     ],
     [

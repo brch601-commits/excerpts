@@ -9,6 +9,8 @@ export interface NewTaskInput {
   notes?: string | null;
   allocated_seconds?: number;
   reminder_at?: string | null;
+  shared_with_partner?: boolean;
+  joint_pair_id?: string | null;
 }
 
 export interface TaskPatch {
@@ -18,6 +20,8 @@ export interface TaskPatch {
   allocated_seconds?: number;
   reminder_at?: string | null;
   notification_id?: string | null;
+  shared_with_partner?: boolean;
+  joint_pair_id?: string | null;
 }
 
 export async function listTasksForDate(db: SQLiteDatabase, date: DateKey): Promise<Task[]> {
@@ -38,8 +42,8 @@ export async function createTask(db: SQLiteDatabase, input: NewTaskInput): Promi
   );
   const sortOrder = (maxRow?.m ?? -1) + 1;
   const result = await db.runAsync(
-    `INSERT INTO tasks (date, title, notes, allocated_seconds, reminder_at, sort_order, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO tasks (date, title, notes, allocated_seconds, reminder_at, sort_order, created_at, updated_at, shared_with_partner, joint_pair_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       input.date,
       input.title.trim(),
@@ -49,6 +53,8 @@ export async function createTask(db: SQLiteDatabase, input: NewTaskInput): Promi
       sortOrder,
       ts,
       ts,
+      input.shared_with_partner || input.joint_pair_id ? 1 : 0,
+      input.joint_pair_id || null,
     ],
   );
   const task = await getTask(db, result.lastInsertRowId);
@@ -83,6 +89,17 @@ export async function updateTask(db: SQLiteDatabase, id: number, patch: TaskPatc
     sets.push('notification_id = ?');
     params.push(patch.notification_id);
   }
+  if (patch.shared_with_partner !== undefined) {
+    sets.push('shared_with_partner = ?');
+    params.push(patch.shared_with_partner ? 1 : 0);
+  }
+  if (patch.joint_pair_id !== undefined) {
+    sets.push('joint_pair_id = ?');
+    params.push(patch.joint_pair_id || null);
+    if (patch.joint_pair_id) {
+      sets.push('shared_with_partner = 1');
+    }
+  }
   if (sets.length === 0) return;
   sets.push('updated_at = ?');
   params.push(nowIso());
@@ -100,8 +117,9 @@ export async function setTaskCompleted(
   completed: boolean,
 ): Promise<void> {
   const ts = nowIso();
+  // Completing it yourself clears any "ticked by partner" mark.
   await db.runAsync(
-    'UPDATE tasks SET is_completed = ?, completed_at = ?, updated_at = ? WHERE id = ?',
+    'UPDATE tasks SET is_completed = ?, completed_at = ?, completed_by = NULL, updated_at = ? WHERE id = ?',
     [completed ? 1 : 0, completed ? ts : null, ts, id],
   );
 }

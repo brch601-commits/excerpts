@@ -33,7 +33,15 @@ export interface SyncTable {
   rowFilter?: (alias: 'NEW' | 'OLD') => string;
   /** For single-row tables: the WHERE clause that locates the row on upsert. */
   singleton?: string;
+  /**
+   * SQL (trigger scope, alias NEW/OLD) that yields the sync scope of a row:
+   * 'user' (the account's own data) or 'joint' (shared with a partner, lives
+   * in the pair's rows on the server). Defaults to 'user'.
+   */
+  scopeExpr?: (alias: 'NEW' | 'OLD') => string;
 }
+
+export type SyncScope = 'user' | 'joint';
 
 const RANDOM_UUID = "lower(hex(randomblob(16)))";
 
@@ -99,7 +107,11 @@ export const SYNC_TABLES: SyncTable[] = [
       'sort_order',
       'created_at',
       'updated_at',
+      'shared_with_partner',
+      'joint_pair_id',
+      'completed_by',
     ],
+    scopeExpr: (a) => `CASE WHEN ${a}.joint_pair_id IS NULL OR ${a}.joint_pair_id = '' THEN 'user' ELSE 'joint' END`,
   },
   {
     name: 'task_time_logs',
@@ -195,7 +207,7 @@ export function syncSchemaStatements(): string[] {
   for (const t of SYNC_TABLES) {
     out.push(`ALTER TABLE ${t.name} ADD COLUMN uuid TEXT;`);
     out.push(`CREATE UNIQUE INDEX IF NOT EXISTS idx_${t.name}_uuid ON ${t.name}(uuid);`);
-    out.push(...syncTriggerStatements(t));
+    out.push(...syncTriggerStatements(t, { withScope: false }));
   }
   // Backfill: give every existing row an identity and queue it for the first
   // push. Seed rows (profile, settings) carry an epoch timestamp so a fresh
@@ -222,28 +234,83 @@ function backfillTimestamp(table: string): string {
   return `COALESCE(created_at, ${NOW})`;
 }
 
-export function syncTriggerStatements(t: SyncTable): string[] {
+export function syncTriggerStatements(t: SyncTable, opts: { withScope: boolean } = { withScope: true }): string[] {
   const newFilter = t.rowFilter ? ` AND ${t.rowFilter('NEW')}` : '';
   const oldFilter = t.rowFilter ? ` AND ${t.rowFilter('OLD')}` : '';
+  const cols = opts.withScope ? '(table_name, row_uuid, op, changed_at, scope)' : '(table_name, row_uuid, op, changed_at)';
+  const scopeNew = opts.withScope ? `, ${t.scopeExpr ? t.scopeExpr('NEW') : "'user'"}` : '';
+  const scopeOld = opts.withScope ? `, ${t.scopeExpr ? t.scopeExpr('OLD') : "'user'"}` : '';
   return [
     `CREATE TRIGGER IF NOT EXISTS trg_sync_${t.name}_ai AFTER INSERT ON ${t.name}
       WHEN ${NOT_APPLYING}${newFilter}
       BEGIN
         UPDATE ${t.name} SET uuid = ${t.uuidExpr} WHERE rowid = NEW.rowid AND uuid IS NULL;
-        INSERT INTO sync_changes (table_name, row_uuid, op, changed_at)
-          VALUES ('${t.name}', (SELECT uuid FROM ${t.name} WHERE rowid = NEW.rowid), 'upsert', ${NOW});
+        INSERT INTO sync_changes ${cols}
+          VALUES ('${t.name}', (SELECT uuid FROM ${t.name} WHERE rowid = NEW.rowid), 'upsert', ${NOW}${scopeNew});
       END;`,
     `CREATE TRIGGER IF NOT EXISTS trg_sync_${t.name}_au AFTER UPDATE ON ${t.name}
       WHEN ${NOT_APPLYING} AND NEW.uuid IS NOT NULL${newFilter}
       BEGIN
-        INSERT INTO sync_changes (table_name, row_uuid, op, changed_at)
-          VALUES ('${t.name}', NEW.uuid, 'upsert', ${NOW});
+        INSERT INTO sync_changes ${cols}
+          VALUES ('${t.name}', NEW.uuid, 'upsert', ${NOW}${scopeNew});
       END;`,
     `CREATE TRIGGER IF NOT EXISTS trg_sync_${t.name}_ad AFTER DELETE ON ${t.name}
       WHEN ${NOT_APPLYING} AND OLD.uuid IS NOT NULL${oldFilter}
       BEGIN
-        INSERT INTO sync_changes (table_name, row_uuid, op, changed_at)
-          VALUES ('${t.name}', OLD.uuid, 'delete', ${NOW});
+        INSERT INTO sync_changes ${cols}
+          VALUES ('${t.name}', OLD.uuid, 'delete', ${NOW}${scopeOld});
       END;`,
+    // Leaving a scope (e.g. a joint task made private again) deletes the row from the old scope.
+    ...(opts.withScope && t.scopeExpr
+      ? [
+          `CREATE TRIGGER IF NOT EXISTS trg_sync_${t.name}_as AFTER UPDATE ON ${t.name}
+            WHEN ${NOT_APPLYING} AND OLD.uuid IS NOT NULL AND (${t.scopeExpr('OLD')}) <> (${t.scopeExpr('NEW')})
+            BEGIN
+              INSERT INTO sync_changes ${cols}
+                VALUES ('${t.name}', OLD.uuid, 'delete', ${NOW}${scopeOld});
+            END;`,
+        ]
+      : []),
+  ];
+}
+
+export function dropTriggerStatements(table: string): string[] {
+  return ['ai', 'au', 'ad', 'as'].map((k) => `DROP TRIGGER IF EXISTS trg_sync_${table}_${k};`);
+}
+
+/**
+ * Migration v6 on top of a v5 database: partner columns on tasks, video as
+ * a journal media type, and the scope column on the change log.
+ */
+export function partnerUpgradeStatements(): string[] {
+  const journalMedia = SYNC_TABLE_BY_NAME.journal_media;
+  return [
+    `ALTER TABLE sync_changes ADD COLUMN scope TEXT NOT NULL DEFAULT 'user';`,
+    `INSERT OR IGNORE INTO sync_state (key, value) VALUES ('pull_cursor_joint', '');`,
+    `ALTER TABLE tasks ADD COLUMN shared_with_partner INTEGER NOT NULL DEFAULT 0;`,
+    `ALTER TABLE tasks ADD COLUMN joint_pair_id TEXT;`,
+    `ALTER TABLE tasks ADD COLUMN completed_by TEXT;`,
+    `CREATE INDEX IF NOT EXISTS idx_tasks_joint ON tasks(joint_pair_id);`,
+    // Every trigger now records the scope of the change.
+    ...SYNC_TABLES.filter((t) => t.name !== 'journal_media').flatMap((t) => [...dropTriggerStatements(t.name), ...syncTriggerStatements(t)]),
+    // journal_media: allow type 'video' (SQLite cannot alter a CHECK; rebuild the table).
+    ...dropTriggerStatements('journal_media'),
+    `CREATE TABLE journal_media_v6 (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      journal_entry_id INTEGER NOT NULL REFERENCES journal_entries(id) ON DELETE CASCADE,
+      type TEXT NOT NULL CHECK (type IN ('audio', 'image', 'video')),
+      local_uri TEXT NOT NULL,
+      duration_seconds REAL,
+      created_at TEXT NOT NULL,
+      uuid TEXT
+    );`,
+    `INSERT INTO journal_media_v6 (id, journal_entry_id, type, local_uri, duration_seconds, created_at, uuid)
+      SELECT id, journal_entry_id, type, local_uri, duration_seconds, created_at, uuid FROM journal_media;`,
+    `DROP TABLE journal_media;`,
+    `ALTER TABLE journal_media_v6 RENAME TO journal_media;`,
+    `CREATE INDEX IF NOT EXISTS idx_journal_media_entry ON journal_media(journal_entry_id);`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_journal_media_uuid ON journal_media(uuid);`,
+    ...syncTriggerStatements(journalMedia),
+    `INSERT OR IGNORE INTO app_settings (key, value) VALUES ('keep_videos_local', '0'), ('partner_nudges', '1');`,
   ];
 }

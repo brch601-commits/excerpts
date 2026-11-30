@@ -18,26 +18,31 @@ const files = { exists: (rel) => new File(Paths.document, rel).exists };
 
 /** In-memory stand-in for sync_push / sync_pull / the media bucket. */
 function fakeServer() {
-  const rows = new Map();
+  const rows = new Map(); // user scope (per account; the fake has one account)
+  const joint = new Map(); // joint scope (visible to both partners)
   const store = new Map();
   let tick = 0;
   const stamp = () => new Date(Date.parse('2026-11-27T10:00:00Z') + ++tick * 1000).toISOString();
   const key = (r) => `${r.table_name}:${r.row_uuid}`;
+  const bucket = (scope) => (scope === 'joint' ? joint : rows);
   return {
     rows,
+    joint,
     store,
     calls: { push: 0, pull: 0 },
-    async push(batch) {
+    async push(batch, scope = 'user') {
       this.calls.push += 1;
+      const map = bucket(scope);
       let accepted = 0;
       const rejected = [];
       for (const r of batch) {
-        const ex = rows.get(key(r));
+        if (scope === 'joint' && !r.deleted && !r.data?.joint_pair_id) throw new Error('joint row without pair');
+        const ex = map.get(key(r));
         if (ex && ex.updated_at > r.updated_at) {
           rejected.push({ ...ex });
           continue;
         }
-        rows.set(key(r), {
+        map.set(key(r), {
           table_name: r.table_name,
           row_uuid: r.row_uuid,
           data: r.deleted ? null : r.data,
@@ -49,9 +54,9 @@ function fakeServer() {
       }
       return { accepted, rejected };
     },
-    async pull(since, limit) {
+    async pull(since, limit, scope = 'user') {
       this.calls.pull += 1;
-      return [...rows.values()]
+      return [...bucket(scope).values()]
         .filter((r) => r.server_updated_at > since)
         .sort((a, b) => (a.server_updated_at < b.server_updated_at ? -1 : 1))
         .slice(0, limit)
@@ -95,12 +100,12 @@ async function test(name, fn) {
   await test('migration adds uuid columns, change log and triggers to every synced table', async () => {
     const db = await newPhone();
     const version = await db.getFirstAsync('PRAGMA user_version');
-    assert.equal(version.user_version, 5);
+    assert.equal(version.user_version, 6);
     for (const t of SYNC_TABLES) {
       const cols = await db.getAllAsync(`PRAGMA table_info(${t.name})`);
       assert.ok(cols.some((c) => c.name === 'uuid'), `${t.name} has uuid`);
       const trig = await db.getAllAsync("SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = ?", [t.name]);
-      assert.equal(trig.length, 3, `${t.name} has 3 triggers`);
+      assert.equal(trig.length, t.scopeExpr ? 4 : 3, `${t.name} has its triggers`);
     }
     // Seed rows (profile, synced settings) were identified and queued for the first push.
     const profile = await db.getFirstAsync('SELECT uuid FROM user_profile WHERE id = 1');
@@ -266,6 +271,50 @@ async function test(name, fn) {
     const joined = await B.getFirstAsync('SELECT t.title FROM task_time_logs l JOIN tasks t ON t.id = l.task_id');
     assert.equal(joined.title, 'Late parent');
     assert.equal((await B.getFirstAsync('SELECT COUNT(*) AS n FROM sync_deferred')).n, 0);
+  });
+
+  await test('joint tasks travel through the pair scope and reach the partner; leaving the scope deletes them there', async () => {
+    const server = fakeServer();
+    const A = await newPhone();
+    const B = await newPhone(); // the partner's phone (the fake shares one account for user rows, but joint rows are what matters)
+    await A.runAsync('DELETE FROM sync_changes');
+    await B.runAsync('DELETE FROM sync_changes');
+    const mine = await tasksRepo.createTask(A, { date: '2026-11-27', title: 'Private', allocated_seconds: 0 });
+    const ours = await tasksRepo.createTask(A, { date: '2026-11-27', title: 'Buy the paint', allocated_seconds: 0, joint_pair_id: 'pair-1' });
+    const scopes = await A.getAllAsync("SELECT DISTINCT scope, row_uuid FROM sync_changes ORDER BY scope");
+    assert.deepEqual(scopes.map((r) => r.scope), ['joint', 'user']);
+    await sync(A, server);
+    assert.equal(server.joint.size, 1, 'joint row went to the pair bucket');
+    assert.equal([...server.joint.values()][0].data.joint_pair_id, 'pair-1');
+    assert.equal(server.rows.has('tasks:' + (await A.getFirstAsync('SELECT uuid FROM tasks WHERE id = ?', [ours.id])).uuid), false, 'joint row not in the private bucket');
+
+    // Partner pulls: the joint task appears in their own task list for that date.
+    const rB = await sync(B, server);
+    const onB = await B.getFirstAsync("SELECT title, joint_pair_id, shared_with_partner FROM tasks WHERE joint_pair_id = 'pair-1'");
+    assert.deepEqual(onB, { title: 'Buy the paint', joint_pair_id: 'pair-1', shared_with_partner: 1 });
+    assert.ok(rB.applied >= 1);
+
+    // Partner ticks it → A sees it completed, with who did it.
+    await B.runAsync("UPDATE tasks SET is_completed = 1, completed_at = '2030-01-01T10:00:00.000Z', completed_by = 'tunde@example.com', updated_at = '2030-01-01T10:00:00.000Z' WHERE joint_pair_id = 'pair-1'");
+    await bumpChangeTime(B, '2030-01-01T10:00:00.000Z');
+    await sync(B, server);
+    await sync(A, server);
+    const onA = await A.getFirstAsync('SELECT is_completed, completed_by FROM tasks WHERE id = ?', [ours.id]);
+    assert.deepEqual(onA, { is_completed: 1, completed_by: 'tunde@example.com' });
+
+    // A makes it private again: the pair bucket gets a tombstone, the private bucket the row.
+    await tasksRepo.updateTask(A, ours.id, { joint_pair_id: null });
+    await bumpChangeTime(A, '2030-01-01T11:00:00.000Z');
+    const entries = await A.getAllAsync('SELECT scope, op FROM sync_changes ORDER BY id');
+    assert.ok(entries.some((e) => e.scope === 'joint' && e.op === 'delete'), 'delete logged for the old scope');
+    assert.ok(entries.some((e) => e.scope === 'user' && e.op === 'upsert'));
+    await sync(A, server);
+    assert.equal([...server.joint.values()][0].deleted_at !== null, true);
+    const uuid = (await A.getFirstAsync('SELECT uuid FROM tasks WHERE id = ?', [ours.id])).uuid;
+    assert.equal(server.rows.get(`tasks:${uuid}`).data.title, 'Buy the paint');
+    await sync(B, server);
+    assert.equal((await B.getFirstAsync("SELECT COUNT(*) AS n FROM tasks WHERE joint_pair_id = 'pair-1'")).n, 0, 'gone from the partner');
+    void mine;
   });
 
   await test('offline edits queue up and a failed upload keeps the row in the log', async () => {

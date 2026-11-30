@@ -7,6 +7,7 @@ import { loadSettings, saveSettings } from '@/db/repositories/settings';
 import { fetchProfile, getSession, providerOf, signOut as signOutOnServer, deleteAccountOnServer, type CloudProfile } from '@/services/account';
 import { recordError } from '@/services/crashLog';
 import { cancelNotification, scheduleEndOfDayPrompt, scheduleMorningPrompt, scheduleTaskReminder } from '@/services/notifications';
+import { listPartners, type Partner } from '@/services/partners';
 import { isPremiumActive } from '@/services/premium';
 import { getSupabase, isCloudConfigured } from '@/services/supabase';
 import { registerBackgroundSync, unregisterBackgroundSync } from '@/sync/background';
@@ -43,6 +44,9 @@ interface AccountContextValue {
   clearRecovery: () => void;
   resolveConflict: (choice: 'merge' | 'erase') => Promise<void>;
   refreshProfile: () => Promise<CloudProfile | null>;
+  /** Accountability partners (cached on the phone; refreshed when online). */
+  partners: Partner[];
+  refreshPartners: () => Promise<Partner[]>;
   syncNow: () => Promise<void>;
   signOut: (opts?: { erase?: boolean }) => Promise<void>;
   deleteAccount: () => Promise<void>;
@@ -63,6 +67,7 @@ export function AccountProvider({ children }: { children: React.ReactNode }) {
   const [conflict, setConflict] = useState<AccountConflict>(null);
   const [recovery, setRecovery] = useState(false);
   const [sync, setSync] = useState<SyncStatus>({ state: 'signed-out', lastSyncAt: '', pending: 0, error: '', lastReport: null });
+  const [partners, setPartners] = useState<Partner[]>([]);
   const lastProfileRefresh = useRef(0);
 
   const user = session?.user ?? null;
@@ -147,6 +152,31 @@ export function AccountProvider({ children }: { children: React.ReactNode }) {
     }
   }, [user, db, updateSettings, refreshLocalProfile]);
 
+  const refreshPartners = useCallback(async (): Promise<Partner[]> => {
+    if (!user) {
+      setPartners([]);
+      return [];
+    }
+    try {
+      const list = await listPartners();
+      setPartners(list);
+      await setSyncState(db, 'partners_cache', JSON.stringify(list));
+      return list;
+    } catch {
+      return partners;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, db]);
+
+  // Cached partners are available offline the moment the app opens.
+  useEffect(() => {
+    getSyncState(db, 'partners_cache')
+      .then((raw) => {
+        if (raw) setPartners(JSON.parse(raw) as Partner[]);
+      })
+      .catch(() => undefined);
+  }, [db]);
+
   useEffect(() => {
     if (!user) {
       gateRef.current.bound = false;
@@ -170,6 +200,7 @@ export function AccountProvider({ children }: { children: React.ReactNode }) {
       }
       await updateSettings({ account_email: user.email ?? '', account_provider: providerOf(user) });
       await refreshProfile();
+      refreshPartners().catch(() => undefined);
       controller.trigger('sign-in').catch(() => undefined);
     })().catch((e) => recordError(e, 'bindAccount'));
     return () => {
@@ -202,15 +233,19 @@ export function AccountProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!user) return undefined;
     const sub = AppState.addEventListener('change', (s) => {
-      if (s === 'active' && Date.now() - lastProfileRefresh.current > PROFILE_REFRESH_MS) refreshProfile().catch(() => undefined);
+      if (s === 'active' && Date.now() - lastProfileRefresh.current > PROFILE_REFRESH_MS) {
+        refreshProfile().catch(() => undefined);
+        refreshPartners().catch(() => undefined);
+      }
     });
     return () => sub.remove();
-  }, [user, refreshProfile]);
+  }, [user, refreshProfile, refreshPartners]);
 
   /* ------------------------------------------------------------ sync */
   useEffect(() => controller.subscribe(setSync), [controller]);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  keepVideosRef.current = settings.keep_videos_local;
   useEffect(
     () =>
       controller.onApplied(() => {
@@ -247,6 +282,8 @@ export function AccountProvider({ children }: { children: React.ReactNode }) {
       await signOutOnServer();
       setSession(null);
       setProfile(null);
+      setPartners([]);
+      await setSyncState(db, 'partners_cache', '');
       if (opts?.erase) {
         await eraseLocalData(db);
         await saveSettings(db, { premium_until: '', premium_checked_at: '', account_email: '', account_provider: '', upsell_shown_date: '', fortress_seen_month: '' });
@@ -286,11 +323,13 @@ export function AccountProvider({ children }: { children: React.ReactNode }) {
       clearRecovery: () => setRecovery(false),
       resolveConflict,
       refreshProfile,
+      partners,
+      refreshPartners,
       syncNow,
       signOut,
       deleteAccount,
     }),
-    [configured, ready, session, user, profile, isPremium, premiumUntil, sync, conflict, recovery, resolveConflict, refreshProfile, syncNow, signOut, deleteAccount],
+    [configured, ready, session, user, profile, isPremium, premiumUntil, sync, conflict, recovery, resolveConflict, refreshProfile, partners, refreshPartners, syncNow, signOut, deleteAccount],
   );
 
   return <AccountContext.Provider value={value}>{children}</AccountContext.Provider>;
@@ -302,9 +341,11 @@ export function useAccount(): AccountContextValue {
   return ctx;
 }
 
-/** Reminder scheduling for tasks that arrive from other devices. */
+/** Reminder scheduling for tasks that arrive from other devices; video retention per setting. */
+const keepVideosRef = { current: false };
 const syncHooks = {
   scheduleReminder: (task: { id: number; title: string; reminder_at: string }) => scheduleTaskReminder(task),
+  discardUploadedVideos: () => !keepVideosRef.current,
 };
 
 /**

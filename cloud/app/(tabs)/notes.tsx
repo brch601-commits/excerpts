@@ -280,6 +280,7 @@ export default function NotesScreen() {
                       </Txt>
                       {day.audio_count > 0 ? <Feather name="mic" size={13} color={theme.colors.textTertiary} /> : null}
                       {day.image_count > 0 ? <Feather name="image" size={13} color={theme.colors.textTertiary} /> : null}
+                      {day.video_count > 0 ? <Feather name="video" size={13} color={theme.colors.textTertiary} /> : null}
                       {day.has_gratitude ? <Feather name="star" size={13} color={theme.colors.warning} /> : null}
                     </View>
                   </View>
