@@ -100,10 +100,16 @@ echo "--- on screen at the end:"
 screen_text | tee "$OUT/screen-text.txt" || true
 
 echo "== screen (small JPEG, base64) — decode to see what the emulator showed"
+shrink() {  # shrink in.png out.jpg — whichever tool the runner has
+  if command -v ffmpeg > /dev/null; then ffmpeg -loglevel error -y -i "$1" -vf scale=360:-2 -q:v 7 "$2"
+  elif command -v convert > /dev/null; then convert "$1" -resize 360x -quality 60 "$2"
+  else python3 -c "from PIL import Image; import sys; im=Image.open(sys.argv[1]); im.thumbnail((360, 800)); im.convert('RGB').save(sys.argv[2], quality=60)" "$1" "$2"; fi
+}
 for name in screen-1-launch screen-final; do
-  if command -v convert > /dev/null && [ -s "$OUT/$name.png" ]; then
-    convert "$OUT/$name.png" -resize 33% -quality 60 "$OUT/$name-small.jpg" 2>/dev/null && {
-      echo "-----BEGIN $name-----"; base64 -w0 "$OUT/$name-small.jpg"; echo; echo "-----END $name-----"; }
+  if [ -s "$OUT/$name.png" ] && shrink "$OUT/$name.png" "$OUT/$name-small.jpg" 2>/dev/null && [ -s "$OUT/$name-small.jpg" ]; then
+    echo "-----BEGIN $name-----"; base64 -w0 "$OUT/$name-small.jpg"; echo; echo "-----END $name-----"
+  else
+    echo "(no screenshot for $name)"
   fi
 done
 
