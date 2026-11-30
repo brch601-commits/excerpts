@@ -11,6 +11,10 @@ on:
     branches: [main, master]
     paths:
       - 'cloud/**'
+      - '!cloud/**.md'
+      - '!cloud/supabase/**'
+      - '!cloud/tests/**'
+      - '!cloud/tools/**'
       - '.github/workflows/android-apk-cloud.yml'
 
 permissions:

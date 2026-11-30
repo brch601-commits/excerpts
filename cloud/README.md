@@ -69,3 +69,18 @@ npm run typecheck
 Builds need `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` in the
 environment (or as GitHub secrets). Without them the app runs offline-only and says so on
 the sign-in screen.
+
+Code shrinking (R8) is deliberately **off** for this edition: it stripped the Room database
+class that WorkManager creates by reflection and 1.1.0 crashed before its first screen. Keep
+rules are recorded in `app.config.ts` should it ever be turned back on.
+
+## If the app will not open
+
+- **"… stopped unexpectedly" screen** — the native crash catcher (`modules/timer-notification/
+  android/…/CrashGuard.kt`) caught an uncaught exception. Tap *Copy details* and send the text.
+- **"… couldn't start" / "taking longer than usual"** — the start-up gate
+  (`src/components/StartupGate.tsx`) shows which step (database, settings, account) failed or is
+  stuck, with the error. *Try again* re-runs start-up; *Reset app data* is a last resort.
+- Settings → About → *Last error* keeps both logs.
+- The **"Smoke test APK on emulator"** workflow installs the published APK on an Android 14
+  emulator, opens it, and prints the crash log and on-screen text — run it after any build.

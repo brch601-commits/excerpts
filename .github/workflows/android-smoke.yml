@@ -1,8 +1,9 @@
 name: Smoke test APK on emulator
 
-# Installs the published APK(s) on an Android emulator, opens the app and
-# records the screen and the crash log. Run it from the Actions tab; the
-# result is in the "smoke-<edition>" artifact (screenshots, logcat, fatal.txt).
+# Installs the published APK(s) on an Android emulator, opens the app, walks
+# through onboarding and records the screen and the crash log. Run it from
+# the Actions tab; the job log and summary show the on-screen text and any
+# crash, and the "smoke-<edition>" artifact has screenshots + full logcat.
 
 on:
   workflow_dispatch:
@@ -16,8 +17,8 @@ on:
         description: Android API level of the emulator (34 = Android 14)
         default: '34'
       wait_seconds:
-        description: How long to wait after launch before judging
-        default: '35'
+        description: Seconds to wait after launch before the onboarding walk-through
+        default: '20'
 
 permissions:
   contents: read

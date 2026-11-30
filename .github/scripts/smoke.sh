@@ -1,19 +1,47 @@
 #!/usr/bin/env bash
-# Installs an APK on the running emulator, launches it, and records what happened.
+# Installs an APK on the running emulator, opens it, walks through onboarding
+# (Get Started → name → Skip lock → Home) and records what happened.
 # Usage: smoke.sh <apk path> <output dir>
-# Exit code 0 = the app was still running and had a window after the wait;
-# otherwise the crash (or whatever stopped it) is in <output dir>/logcat*.txt.
+# Exit 0 = the app was running and in front at the end; 1 = it died (see fatal.txt);
+# 2 = running but not in front. Screenshots, on-screen text and logcat land in <output dir>.
 set -u
 APK="$1"
 OUT="$2"
 mkdir -p "$OUT"
+HERE="$(cd "$(dirname "$0")" && pwd)"
 
-WAIT_SECONDS="${SMOKE_WAIT_SECONDS:-35}"
+WAIT_SECONDS="${SMOKE_WAIT_SECONDS:-20}"
+UI="$OUT/ui.xml"
 
 PKG=$("$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/aapt" dump badging "$APK" 2>/dev/null | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
 echo "Package: $PKG"
 echo "$PKG" > "$OUT/package.txt"
 
+# ---- helpers -------------------------------------------------------------
+dump_ui() {
+  adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 && adb pull /sdcard/ui.xml "$UI" > /dev/null 2>&1
+}
+screen_text() {  # visible text, one line each
+  dump_ui && grep -o 'text="[^"]*"' "$UI" | sed 's/^text="//; s/"$//' | grep -v '^$' | head -80
+}
+tap_text() {     # tap_text "Label"  → 0 when tapped
+  dump_ui || return 1
+  local xy
+  xy=$(python3 "$HERE/uitap.py" "$UI" --text "$1") || return 1
+  echo "tap '$1' at $xy"
+  adb shell input tap $xy
+}
+tap_class() {    # tap_class android.widget.EditText
+  dump_ui || return 1
+  local xy
+  xy=$(python3 "$HERE/uitap.py" "$UI" --class "$1") || return 1
+  echo "tap <$1> at $xy"
+  adb shell input tap $xy
+}
+shot() { adb exec-out screencap -p > "$OUT/$1.png" 2>/dev/null || true; }
+alive() { [ -n "$(adb shell pidof "$PKG" 2>/dev/null | tr -d '\r')" ]; }
+
+# ---- device prep ---------------------------------------------------------
 adb wait-for-device
 adb shell settings put global window_animation_scale 0 || true
 adb shell settings put global transition_animation_scale 0 || true
@@ -34,29 +62,50 @@ echo "Launcher activity: $LAUNCH"
 
 echo "== launch"
 adb shell am start -W -n "$LAUNCH" 2>&1 | tee "$OUT/am-start.txt"
+sleep "$WAIT_SECONDS"
+shot screen-1-launch
+echo "--- on screen after ${WAIT_SECONDS}s:"
+screen_text | tee "$OUT/screen-text-launch.txt" || true
 
-for i in $(seq 1 "$WAIT_SECONDS"); do
-  sleep 1
-  if [ "$i" = "8" ] || [ "$i" = "20" ]; then
-    adb exec-out screencap -p > "$OUT/screen-${i}s.png" 2>/dev/null || true
+# ---- onboarding walk-through (best effort; never fails the test by itself) -----
+if alive; then
+  echo "== onboarding"
+  if tap_text "Get Started"; then
+    sleep 3; shot screen-2-setup
+    if tap_class android.widget.EditText; then
+      sleep 1
+      adb shell input text "Ada"; sleep 1
+      adb shell input keyevent KEYCODE_ENTER; sleep 2     # returnKeyType=done → saves the name
+      tap_text "Save name" && sleep 2
+    fi
+    if ! tap_text "Skip for now"; then
+      adb shell input swipe 540 1700 540 500 300; sleep 1
+      tap_text "Skip for now" || true
+    fi
+    sleep 5
+    shot screen-3-home
+    # dismiss a notification-permission or similar system dialog if one is up
+    tap_text "Allow" && sleep 2 || true
+  else
+    echo "no 'Get Started' button found (not the welcome screen?)"
   fi
-done
+fi
 
-echo "== final screenshot + window state"
-adb exec-out screencap -p > "$OUT/screen-final.png" 2>/dev/null || true
+echo "== final state"
+sleep 2
+shot screen-final
 adb shell dumpsys window windows 2>/dev/null | grep -E "mCurrentFocus|mFocusedApp" | tee "$OUT/focus.txt" || true
 adb shell dumpsys activity activities 2>/dev/null | grep -E "mResumedActivity|topResumedActivity" | tee -a "$OUT/focus.txt" || true
-adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 && adb pull /sdcard/ui.xml "$OUT/ui.xml" > /dev/null 2>&1 || true
-if [ -f "$OUT/ui.xml" ]; then
-  # Visible text on screen, one line each — tells splash from onboarding from error screen.
-  grep -o 'text="[^"]*"' "$OUT/ui.xml" | sed 's/^text="//; s/"$//' | grep -v '^$' | head -60 | tee "$OUT/screen-text.txt" || true
-fi
+echo "--- on screen at the end:"
+screen_text | tee "$OUT/screen-text.txt" || true
 
 echo "== screen (small JPEG, base64) — decode to see what the emulator showed"
-if command -v convert > /dev/null && [ -s "$OUT/screen-final.png" ]; then
-  convert "$OUT/screen-final.png" -resize 33% -quality 60 "$OUT/screen-small.jpg" 2>/dev/null && {
-    echo "-----BEGIN SCREEN-----"; base64 -w0 "$OUT/screen-small.jpg"; echo; echo "-----END SCREEN-----"; }
-fi
+for name in screen-1-launch screen-final; do
+  if command -v convert > /dev/null && [ -s "$OUT/$name.png" ]; then
+    convert "$OUT/$name.png" -resize 33% -quality 60 "$OUT/$name-small.jpg" 2>/dev/null && {
+      echo "-----BEGIN $name-----"; base64 -w0 "$OUT/$name-small.jpg"; echo; echo "-----END $name-----"; }
+  fi
+done
 
 echo "== logs"
 adb logcat -d -v threadtime > "$OUT/logcat-full.txt" 2>/dev/null || true
@@ -66,7 +115,7 @@ grep -n -A 40 "FATAL EXCEPTION" "$OUT/logcat-full.txt" | head -150 > "$OUT/fatal
 grep -n -B 5 -A 60 "signal [0-9]* (SIG" "$OUT/logcat-full.txt" | head -150 >> "$OUT/fatal.txt" || true
 
 PID=$(adb shell pidof "$PKG" 2>/dev/null | tr -d '\r' || true)
-echo "Process id after ${WAIT_SECONDS}s: '${PID}'"
+echo "Process id at the end: '${PID}'"
 echo "${PID:-none}" > "$OUT/pid.txt"
 
 if [ -s "$OUT/fatal.txt" ]; then
@@ -77,9 +126,12 @@ fi
 echo "::group::App log lines (first 200)"
 head -200 "$OUT/logcat-app.txt"
 echo "::endgroup::"
+echo "::group::JavaScript log lines"
+grep -E "ReactNativeJS" "$OUT/logcat-full.txt" | head -100
+echo "::endgroup::"
 
 if [ -z "$PID" ]; then
-  echo "::error::$PKG is not running after launch — see fatal.txt / logcat-app.txt in the smoke artifact"
+  echo "::error::$PKG is not running at the end — see the Crash group above"
   echo "RESULT=crashed" >> "$OUT/result.txt"
   exit 1
 fi

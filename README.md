@@ -83,6 +83,7 @@ excerpts/
 ├── package.json · tsconfig.json · babel.config.js · .npmrc
 ├── BUILD-APK.md                  how to get the .apk (GitHub Actions, EAS, or local Gradle)
 ├── .github/workflows/android-apk.yml   one-click cloud build → downloadable APK
+├── .github/workflows/android-smoke.yml installs the published APK on an emulator and records crashes
 ├── assets/
 │   ├── images/   icon, adaptive icon (+mono), splash, notification icon, welcome hero
 │   └── sounds/   timer_done.wav (countdown-reached chime, also the notification sound)
