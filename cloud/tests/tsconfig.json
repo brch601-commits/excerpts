@@ -1,0 +1,17 @@
+{
+  "compilerOptions": {
+    "target": "es2022",
+    "module": "commonjs",
+    "moduleResolution": "bundler",
+    "lib": ["es2022"],
+    "outDir": "./dist",
+    "rootDir": "..",
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "jsx": "react-jsx",
+    "noEmitOnError": false,
+    "noCheck": true,
+    "paths": { "@/*": ["../src/*"] }
+  },
+  "include": ["../src/**/*.ts", "../src/**/*.tsx"]
+}

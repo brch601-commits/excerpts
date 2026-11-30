@@ -1,0 +1,63 @@
+# Excerpts Cloud
+
+The cloud edition of Excerpts: the same offline-first day planner (quotes, timed
+tasks, notes, journal, budgets, gratitude, My Gratitude Fortress), plus:
+
+- **Sign in** with Google, Apple, or any email + password.
+- **Local-first** — every entry is saved on the phone the instant you write it. No
+  spinners, no waiting for the network, works with no connection at all.
+- **Background cloud sync** on the **Plus plan ($5 / 3 months)**: whenever the phone is
+  online — on open, a few seconds after a change, every 10 minutes while open, and
+  periodically in the background — changes are pushed to your own Supabase project and
+  other devices' changes are pulled. Photos and voice clips go to private cloud storage.
+- **Restore on a new phone** by signing in. **Use on several devices** at once.
+- **Pricing & checkout** through Paystack or Stripe (hosted page; the app never sees the
+  card), with activation codes as a fallback.
+- **Account page** with plan status, sync status, "Sync now", export/restore of a backup
+  file, sign out (keep or erase local entries) and delete account.
+- The **fingerprint lock is optional** (on by default; Settings → Security).
+
+It installs side by side with the offline edition (`com.excerpts.cloud` vs `com.excerpts.app`).
+
+## Setting it up
+
+Everything server-side is yours: a free Supabase project and a Paystack/Stripe account.
+Follow **[supabase/SETUP.md](supabase/SETUP.md)** (about 30–45 minutes, once). The APK is
+built by the GitHub workflow *Android APK (Cloud)* and published at
+`releases/download/cloud-latest/excerpts-cloud-release.apk`.
+
+## How sync works (for the curious)
+
+```
+phone A  ──push──▶  Supabase  ◀──push──  phone B
+  SQLite   ◀──pull──  sync_rows  ──pull──▶  SQLite
+```
+
+- Every synced table has a `uuid` column (identity across devices) — integer ids and
+  foreign keys stay local. SQLite **triggers** append every insert/update/delete to
+  `sync_changes`, whichever code path made it (`src/sync/tables.ts`).
+- `src/sync/engine.ts` pushes the collapsed change log (parents before children, foreign
+  keys translated to the parent's uuid, media uploaded first), then pulls everything the
+  server changed since the device's cursor and applies it with plain SQL. Echoes of its
+  own applies are removed from the log; children that arrive before their parent wait in
+  `sync_deferred`.
+- The server keeps one JSON row per entry in `sync_rows` with the client's `updated_at`
+  — **last write wins** — and a server timestamp used as the pull cursor. Deletes are
+  tombstones. Row Level Security limits every call to the signed-in user's own rows, and
+  the `sync_push`/`sync_pull` functions refuse accounts without an active plan.
+- Device-only columns (notification ids) never sync; each device schedules its own
+  alarms for tasks that arrive from elsewhere.
+- `src/sync/scheduler.ts` decides *when* (foreground, network back, after changes,
+  periodic, manual) and `src/sync/background.ts` registers a 15-minute background task.
+
+## Development
+
+```bash
+npm install
+npm run test:logic      # 20 logic groups + 8 sync-engine groups (node:sqlite, fake server)
+npm run typecheck
+```
+
+Builds need `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` in the
+environment (or as GitHub secrets). Without them the app runs offline-only and says so on
+the sign-in screen.

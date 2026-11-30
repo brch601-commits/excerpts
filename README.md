@@ -9,6 +9,20 @@ folder on the phone.
 
 **→ To get an installable `.apk`, follow [BUILD-APK.md](./BUILD-APK.md).**
 
+## Two editions
+
+| | Offline edition (this folder) | Cloud edition ([`cloud/`](./cloud/)) |
+| --- | --- | --- |
+| Package | `com.excerpts.app` | `com.excerpts.cloud` (installs alongside) |
+| Network | **No INTERNET permission** — physically cannot go online | Online when available; everything still works offline |
+| Account | None | Google / Apple / email sign-in |
+| Where data lives | This phone only | This phone, mirrored to your own cloud project in the background (Plus plan, $5 / 3 months) |
+| Backup | Zip by email, activation codes | Cloud sync + restore on a new phone, plus the zip |
+| Lock | Fingerprint, always on | Fingerprint, optional |
+| APK | `releases/download/latest/excerpts-release.apk` | `releases/download/cloud-latest/excerpts-cloud-release.apk` |
+
+The cloud edition needs a one-time server setup: see [`cloud/supabase/SETUP.md`](./cloud/supabase/SETUP.md).
+
 ---
 
 ## 1. Design tokens extracted from the reference dashboard

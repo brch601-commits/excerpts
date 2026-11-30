@@ -1,0 +1,316 @@
+import type { Session, User } from '@supabase/supabase-js';
+import { useSQLiteContext } from 'expo-sqlite';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState } from 'react-native';
+
+import { loadSettings, saveSettings } from '@/db/repositories/settings';
+import { fetchProfile, getSession, providerOf, signOut as signOutOnServer, deleteAccountOnServer, type CloudProfile } from '@/services/account';
+import { recordError } from '@/services/crashLog';
+import { scheduleTaskReminder } from '@/services/notifications';
+import { isPremiumActive } from '@/services/premium';
+import { getSupabase, isCloudConfigured } from '@/services/supabase';
+import { registerBackgroundSync, unregisterBackgroundSync } from '@/sync/background';
+import { eraseLocalData, getSyncState, queueFullPush, setSyncState } from '@/sync/engine';
+import { createSyncController, type SyncController, type SyncStatus } from '@/sync/scheduler';
+import { useApp } from '@/state/AppProvider';
+import { todayKey } from '@/utils/dates';
+
+/**
+ * Who is signed in, what plan they are on, and how the cloud is doing.
+ *
+ * Signed in + Plus plan  → the sync controller runs in the background.
+ * Signed in + free       → everything stays on this phone; the account is
+ *                          ready for the day they upgrade.
+ * Offline                → the cached session and the cached plan status
+ *                          keep working; nothing ever waits for the network.
+ */
+
+export type AccountConflict = { newUserId: string; previousUserId: string } | null;
+
+interface AccountContextValue {
+  configured: boolean;
+  ready: boolean;
+  session: Session | null;
+  user: User | null;
+  profile: CloudProfile | null;
+  isPremium: boolean;
+  premiumUntil: string | null;
+  sync: SyncStatus;
+  /** A different account than the one this phone's data belongs to just signed in. */
+  conflict: AccountConflict;
+  /** The user arrived through a password-reset link and must set a new password. */
+  recovery: boolean;
+  clearRecovery: () => void;
+  resolveConflict: (choice: 'merge' | 'erase') => Promise<void>;
+  refreshProfile: () => Promise<CloudProfile | null>;
+  syncNow: () => Promise<void>;
+  signOut: (opts?: { erase?: boolean }) => Promise<void>;
+  deleteAccount: () => Promise<void>;
+}
+
+const AccountContext = createContext<AccountContextValue | null>(null);
+
+const PROFILE_REFRESH_MS = 5 * 60 * 1000;
+
+export function AccountProvider({ children }: { children: React.ReactNode }) {
+  const db = useSQLiteContext();
+  const { settings, today, dataVersion, bumpData, updateSettings, reloadSettings, refreshProfile: refreshLocalProfile } = useApp();
+  const configured = isCloudConfigured();
+
+  const [ready, setReady] = useState(!configured);
+  const [session, setSession] = useState<Session | null>(null);
+  const [profile, setProfile] = useState<CloudProfile | null>(null);
+  const [conflict, setConflict] = useState<AccountConflict>(null);
+  const [recovery, setRecovery] = useState(false);
+  const [sync, setSync] = useState<SyncStatus>({ state: 'signed-out', lastSyncAt: '', pending: 0, error: '', lastReport: null });
+  const lastProfileRefresh = useRef(0);
+
+  const user = session?.user ?? null;
+  const premiumUntil = profile?.premium_until ?? (settings.premium_until || null);
+  const isPremium = isPremiumActive({ premium_until: premiumUntil ?? '' }, today);
+
+  // Gate values the controller reads at trigger time (refs so the closure stays fresh).
+  const gateRef = useRef({ userId: null as string | null, premium: false, enabled: true, cellular: true, bound: false });
+  gateRef.current = {
+    userId: user?.id ?? null,
+    premium: isPremium,
+    enabled: settings.sync_enabled,
+    cellular: settings.sync_on_cellular,
+    bound: gateRef.current.bound,
+  };
+
+  const controller: SyncController = useMemo(
+    () =>
+      createSyncController(
+        db,
+        {
+          userId: () => (gateRef.current.bound ? gateRef.current.userId : null),
+          premium: () => gateRef.current.premium,
+          enabled: () => gateRef.current.enabled,
+          cellularAllowed: () => gateRef.current.cellular,
+        },
+        syncHooks,
+      ),
+    [db],
+  );
+
+  /* ---------------------------------------------------------- session */
+  useEffect(() => {
+    if (!configured) return undefined;
+    let cancelled = false;
+    getSession()
+      .then((s) => {
+        if (cancelled) return;
+        setSession(s);
+        setReady(true);
+      })
+      .catch((e) => {
+        recordError(e, 'getSession');
+        setReady(true);
+      });
+    const { data: sub } = getSupabase().auth.onAuthStateChange((event, s) => {
+      setSession(s);
+      if (event === 'PASSWORD_RECOVERY') setRecovery(true);
+    });
+    return () => {
+      cancelled = true;
+      sub.subscription.unsubscribe();
+    };
+  }, [configured]);
+
+  /* -------------------------------------------------- bind + profile */
+  const refreshProfile = useCallback(async (): Promise<CloudProfile | null> => {
+    if (!user) return null;
+    try {
+      const p = await fetchProfile(user);
+      lastProfileRefresh.current = Date.now();
+      setProfile(p);
+      const patch: Parameters<typeof updateSettings>[0] = {
+        premium_until: p?.premium_until ?? '',
+        premium_checked_at: new Date().toISOString(),
+        account_email: p?.email ?? user.email ?? '',
+        account_provider: providerOf(user),
+      };
+      await updateSettings(patch);
+      // A name chosen on another device (or at sign-up) fills the local profile when it is still empty.
+      if (p?.display_name) {
+        const local = await db.getFirstAsync<{ display_name: string }>('SELECT display_name FROM user_profile WHERE id = 1');
+        if (local && !local.display_name.trim()) {
+          await db.runAsync('UPDATE user_profile SET display_name = ? WHERE id = 1', [p.display_name]);
+          await refreshLocalProfile();
+        }
+      }
+      return p;
+    } catch (e) {
+      recordError(e, 'refreshProfile');
+      return null;
+    }
+  }, [user, db, updateSettings, refreshLocalProfile]);
+
+  useEffect(() => {
+    if (!user) {
+      gateRef.current.bound = false;
+      setProfile(null);
+      setSync((s) => ({ ...s, state: 'signed-out' }));
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      const bound = await getSyncState(db, 'user_id');
+      if (cancelled) return;
+      if (!bound) {
+        await setSyncState(db, 'user_id', user.id);
+        await queueFullPush(db);
+        gateRef.current.bound = true;
+      } else if (bound === user.id) {
+        gateRef.current.bound = true;
+      } else {
+        gateRef.current.bound = false;
+        setConflict({ newUserId: user.id, previousUserId: bound });
+      }
+      await updateSettings({ account_email: user.email ?? '', account_provider: providerOf(user) });
+      await refreshProfile();
+      controller.trigger('sign-in').catch(() => undefined);
+    })().catch((e) => recordError(e, 'bindAccount'));
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id, db]);
+
+  const resolveConflict = useCallback(
+    async (choice: 'merge' | 'erase') => {
+      if (!conflict || !user) return;
+      if (choice === 'erase') {
+        await eraseLocalData(db);
+        await saveSettings(db, { premium_until: '', premium_checked_at: '', upsell_shown_date: '', fortress_seen_month: '' });
+        await refreshLocalProfile();
+        bumpData();
+      } else {
+        await queueFullPush(db);
+      }
+      await setSyncState(db, 'user_id', user.id);
+      await setSyncState(db, 'pull_cursor', '');
+      gateRef.current.bound = true;
+      setConflict(null);
+      controller.trigger('sign-in').catch(() => undefined);
+    },
+    [conflict, user, db, refreshLocalProfile, bumpData, controller],
+  );
+
+  // Refresh the plan status when the app comes back (at most every five minutes).
+  useEffect(() => {
+    if (!user) return undefined;
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'active' && Date.now() - lastProfileRefresh.current > PROFILE_REFRESH_MS) refreshProfile().catch(() => undefined);
+    });
+    return () => sub.remove();
+  }, [user, refreshProfile]);
+
+  /* ------------------------------------------------------------ sync */
+  useEffect(() => controller.subscribe(setSync), [controller]);
+  useEffect(
+    () =>
+      controller.onApplied(() => {
+        bumpData();
+        reloadSettings().catch(() => undefined);
+        refreshLocalProfile().catch(() => undefined);
+        repairReminders(db).catch(() => undefined);
+      }),
+    [controller, bumpData, reloadSettings, refreshLocalProfile, db],
+  );
+  useEffect(() => controller.start(), [controller]);
+  useEffect(() => {
+    controller.noteLocalChange();
+  }, [controller, dataVersion]);
+  useEffect(() => {
+    controller.trigger('plan').catch(() => undefined);
+    if (user && isPremium && settings.sync_enabled) registerBackgroundSync().catch(() => undefined);
+    else unregisterBackgroundSync().catch(() => undefined);
+  }, [controller, user, isPremium, settings.sync_enabled]);
+
+  const syncNow = useCallback(async () => {
+    await controller.trigger('manual');
+  }, [controller]);
+
+  /* --------------------------------------------------------- sign out */
+  const signOut = useCallback(
+    async (opts?: { erase?: boolean }) => {
+      await signOutOnServer();
+      setSession(null);
+      setProfile(null);
+      if (opts?.erase) {
+        await eraseLocalData(db);
+        await saveSettings(db, { premium_until: '', premium_checked_at: '', account_email: '', account_provider: '', upsell_shown_date: '', fortress_seen_month: '' });
+        await refreshLocalProfile();
+        bumpData();
+      } else {
+        await saveSettings(db, { account_email: '', account_provider: '' });
+      }
+      await updateSettings({});
+      await unregisterBackgroundSync();
+    },
+    [db, refreshLocalProfile, bumpData, updateSettings],
+  );
+
+  const deleteAccount = useCallback(async () => {
+    await deleteAccountOnServer();
+    await signOut({ erase: true });
+  }, [signOut]);
+
+  // Keep the local settings copy fresh after any save above.
+  useEffect(() => {
+    loadSettings(db).catch(() => undefined);
+  }, [db, session]);
+
+  const value = useMemo<AccountContextValue>(
+    () => ({
+      configured,
+      ready,
+      session,
+      user,
+      profile,
+      isPremium,
+      premiumUntil,
+      sync,
+      conflict,
+      recovery,
+      clearRecovery: () => setRecovery(false),
+      resolveConflict,
+      refreshProfile,
+      syncNow,
+      signOut,
+      deleteAccount,
+    }),
+    [configured, ready, session, user, profile, isPremium, premiumUntil, sync, conflict, recovery, resolveConflict, refreshProfile, syncNow, signOut, deleteAccount],
+  );
+
+  return <AccountContext.Provider value={value}>{children}</AccountContext.Provider>;
+}
+
+export function useAccount(): AccountContextValue {
+  const ctx = useContext(AccountContext);
+  if (!ctx) throw new Error('useAccount must be used inside <AccountProvider>');
+  return ctx;
+}
+
+/** Reminder scheduling for tasks that arrive from other devices. */
+const syncHooks = {
+  scheduleReminder: (task: { id: number; title: string; reminder_at: string }) => scheduleTaskReminder(task),
+};
+
+/** Tasks that arrived in a background sync have no local alarm yet; schedule them. */
+async function repairReminders(db: ReturnType<typeof useSQLiteContext>): Promise<void> {
+  const rows = await db.getAllAsync<{ id: number; uuid: string | null; title: string; reminder_at: string }>(
+    "SELECT id, uuid, title, reminder_at FROM tasks WHERE is_completed = 0 AND reminder_at IS NOT NULL AND (notification_id IS NULL OR notification_id = '') AND reminder_at > ?",
+    [new Date().toISOString()],
+  );
+  for (const t of rows) {
+    const id = await scheduleTaskReminder(t);
+    if (!id) continue;
+    // A device-only column changed: keep the echo out of the sync log.
+    const before = (await db.getFirstAsync<{ m: number | null }>('SELECT MAX(id) AS m FROM sync_changes'))?.m ?? 0;
+    await db.runAsync('UPDATE tasks SET notification_id = ? WHERE id = ?', [id, t.id]);
+    if (t.uuid) await db.runAsync("DELETE FROM sync_changes WHERE id > ? AND table_name = 'tasks' AND row_uuid = ?", [before, t.uuid]);
+  }
+}

@@ -1,0 +1,113 @@
+name: Android APK (Cloud)
+
+# Builds the Excerpts Cloud edition (cloud/): sign-in + background sync.
+# Add the repository secrets EXPO_PUBLIC_SUPABASE_URL and
+# EXPO_PUBLIC_SUPABASE_ANON_KEY (see cloud/supabase/SETUP.md) so the APK knows
+# your Supabase project; without them the app runs in offline-only mode.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    paths:
+      - 'cloud/**'
+      - '.github/workflows/android-apk-cloud.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    name: Prebuild + Gradle assembleRelease
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: cloud
+    env:
+      APP_VARIANT: production
+      CI: 1
+      EXPO_NO_TELEMETRY: 1
+      NODE_OPTIONS: --max-old-space-size=4096
+      EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+      EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      # ubuntu-latest runners ship the Android SDK preinstalled; Gradle pulls the
+      # exact platform / build-tools it needs through the SDK manager.
+      - name: Point Gradle at the preinstalled Android SDK
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools" | head -40
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-cloud-${{ runner.os }}-${{ hashFiles('cloud/package.json') }}
+          restore-keys: gradle-cloud-${{ runner.os }}-
+
+      - name: Install JS dependencies
+        run: npm install
+
+      - name: Report cloud configuration
+        run: |
+          if [ -n "$EXPO_PUBLIC_SUPABASE_URL" ]; then echo "Supabase URL configured"; else echo "::warning::EXPO_PUBLIC_SUPABASE_URL secret is not set — the APK will run offline-only"; fi
+
+      - name: Align native package versions with the Expo SDK
+        run: npx expo install --fix
+
+      - name: Generate the android/ project (Continuous Native Generation)
+        run: npx expo prebuild --platform android --clean --no-install
+
+      - name: Build release APK
+        working-directory: cloud/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Rename APK
+        run: |
+          mkdir -p out
+          cp android/app/build/outputs/apk/release/*.apk out/excerpts-cloud-release.apk
+          ls -la out
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: excerpts-cloud-apk
+          path: cloud/out/excerpts-cloud-release.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      # Stable download URL:
+      #   https://github.com/<owner>/<repo>/releases/download/cloud-latest/excerpts-cloud-release.apk
+      - name: Publish APK to the "cloud-latest" release
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release delete cloud-latest --yes --cleanup-tag || true
+          gh release create cloud-latest out/excerpts-cloud-release.apk \
+            --title "Excerpts Cloud ${{ github.sha }}" \
+            --notes "Excerpts Cloud edition (sign-in + background sync) built by GitHub Actions from commit ${{ github.sha }}." \
+            --latest=false

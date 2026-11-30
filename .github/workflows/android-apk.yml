@@ -8,6 +8,9 @@ on:
   workflow_dispatch:
   push:
     branches: [main, master]
+    paths-ignore:
+      - 'cloud/**'
+      - '.github/workflows/android-apk-cloud.yml'
 
 permissions:
   contents: write

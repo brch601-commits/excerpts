@@ -1,0 +1,9 @@
+# Supabase CLI project config for Excerpts Cloud (optional; the dashboard works too).
+project_id = "excerpts-cloud"
+
+[functions.create-checkout]
+verify_jwt = true
+
+[functions.payment-webhook]
+# Payment providers call this without a Supabase JWT; the request is verified by signature instead.
+verify_jwt = false
