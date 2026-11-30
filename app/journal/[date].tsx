@@ -24,6 +24,7 @@ import {
 } from '@/db/repositories/journal';
 import { hapticSuccess, hapticWarning } from '@/services/haptics';
 import { deleteMediaFile, deleteMediaFiles } from '@/services/media';
+import { prepareMicrophone } from '@/services/microphone';
 import { choosePhotoSource } from '@/services/photos';
 import { useApp } from '@/state/AppProvider';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -47,6 +48,9 @@ export default function JournalDayScreen() {
   const [editText, setEditText] = useState('');
   const [menuEntry, setMenuEntry] = useState<JournalEntry | null>(null);
   const [recorderFor, setRecorderFor] = useState<number | null>(null);
+  const openRecorder = async (target: number) => {
+    if (await prepareMicrophone()) setRecorderFor(target);
+  };
 
   const load = useCallback(async () => {
     const [rows, mediaMap, g] = await Promise.all([listEntriesForDate(db, date), listJournalMediaForDate(db, date), getGratitude(db, date)]);
@@ -225,7 +229,7 @@ export default function JournalDayScreen() {
 
             {!isEditing ? (
               <View style={{ flexDirection: 'row', gap: 6, marginTop: 10 }}>
-                <IconButton icon="mic" size={34} onPress={() => setRecorderFor(entry.id)} accessibilityLabel="Add voice recording to this entry" />
+                <IconButton icon="mic" size={34} onPress={() => openRecorder(entry.id)} accessibilityLabel="Add voice recording to this entry" />
                 <IconButton icon="camera" size={34} onPress={() => attachPhoto(entry.id)} accessibilityLabel="Add photo to this entry" />
                 <IconButton icon="edit-2" size={34} onPress={() => { setEditing(entry); setEditText(entry.text_content); }} accessibilityLabel="Edit entry" />
               </View>
@@ -248,7 +252,7 @@ export default function JournalDayScreen() {
           style={{ minHeight: 110, fontSize: 16, lineHeight: 24, color: theme.colors.text, textAlignVertical: 'top', backgroundColor: theme.scheme === 'dark' ? theme.colors.surfaceAlt : 'rgba(255,255,255,0.7)', borderRadius: theme.radius.input, padding: 12 }}
         />
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10 }}>
-          <IconButton icon="mic" size={40} onPress={() => setRecorderFor(-1)} accessibilityLabel="Record voice entry" />
+          <IconButton icon="mic" size={40} onPress={() => openRecorder(-1)} accessibilityLabel="Record voice entry" />
           <IconButton icon="camera" size={40} onPress={() => attachPhoto(null)} accessibilityLabel="Add photo entry" />
           <View style={{ flex: 1 }} />
           <Button label="Save entry" icon="check" onPress={saveDraft} loading={saving} disabled={!draft.trim()} />
@@ -301,7 +305,7 @@ export default function JournalDayScreen() {
           menuEntry
             ? [
                 { key: 'edit', label: 'Edit text', icon: 'edit-2', onPress: () => { setEditing(menuEntry); setEditText(menuEntry.text_content); } },
-                { key: 'audio', label: 'Add voice recording', icon: 'mic', onPress: () => setRecorderFor(menuEntry.id) },
+                { key: 'audio', label: 'Add voice recording', icon: 'mic', onPress: () => openRecorder(menuEntry.id) },
                 { key: 'photo', label: 'Add photo', icon: 'camera', onPress: () => attachPhoto(menuEntry.id) },
                 { key: 'delete', label: 'Delete entry', icon: 'trash-2', destructive: true, onPress: () => confirmDeleteEntry(menuEntry) },
               ]

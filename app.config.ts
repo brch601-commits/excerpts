@@ -38,7 +38,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: IS_DEV ? 'Excerpts (Dev)' : 'Excerpts',
   slug: 'excerpts',
-  version: '1.3.0',
+  version: '1.4.0',
   orientation: 'portrait',
   icon: './assets/images/icon.png',
   scheme: 'excerpts',
@@ -69,7 +69,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   android: {
     package: IS_DEV ? 'com.excerpts.app.dev' : 'com.excerpts.app',
     // Bump on every release so Android treats the new APK as an update.
-    versionCode: 4,
+    versionCode: 5,
     adaptiveIcon: {
       foregroundImage: './assets/images/adaptive-icon.png',
       monochromeImage: './assets/images/adaptive-icon-mono.png',

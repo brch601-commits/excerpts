@@ -31,6 +31,7 @@ const clock = { set: (ms) => { fakeNow = ms; }, advance: (ms) => { fakeNow += ms
 const scheduled = [];
 let notifCounter = 0;
 const cancelled = [];
+const dismissed = [];
 mocks['expo-notifications'] = {
   AndroidImportance: { MAX: 7, HIGH: 6, DEFAULT: 5 },
   AndroidNotificationVisibility: { PRIVATE: 2 },
@@ -44,6 +45,7 @@ mocks['expo-notifications'] = {
   async requestExactAlarmPermissionsAsync() { return { granted: true }; },
   async scheduleNotificationAsync(req) { const id = `n-${++notifCounter}`; scheduled.push({ id, ...req }); return id; },
   async cancelScheduledNotificationAsync(id) { cancelled.push(id); },
+  async dismissNotificationAsync(id) { dismissed.push(id); },
   async getLastNotificationResponseAsync() { return null; },
   addNotificationResponseReceivedListener() { return { remove() {} }; },
 };
@@ -54,6 +56,10 @@ const secure = {};
 mocks['expo-secure-store'] = { WHEN_UNLOCKED_THIS_DEVICE_ONLY: 1, async setItemAsync(k, v) { secure[k] = v; }, async getItemAsync(k) { return secure[k] ?? null; } };
 mocks['expo-intent-launcher'] = { ActivityAction: { SECURITY_SETTINGS: 'x' }, async startActivityAsync() {} };
 mocks['expo-image-picker'] = {};
+// The local TimerNotification native module is absent under Node; the JS fallback path is exercised instead.
+const nativeTimerCalls = [];
+mocks['expo'] = { requireOptionalNativeModule: (name) => (name === 'TimerNotification' && process.env.FAKE_NATIVE_TIMER ? { show: (...a) => nativeTimerCalls.push(['show', ...a]), dismiss: (...a) => nativeTimerCalls.push(['dismiss', ...a]), isAvailable: () => true } : null) };
+mocks['expo-audio'] = { RecordingPresets: { HIGH_QUALITY: {} }, AudioModule: { async getRecordingPermissionsAsync() { return { granted: true }; }, async requestRecordingPermissionsAsync() { return { granted: true }; } }, async setAudioModeAsync() {}, useAudioPlayer() { return { play() {}, async seekTo() {} }; } };
 const nodeCrypto = require('crypto');
 mocks['expo-crypto'] = { CryptoDigestAlgorithm: { SHA256: 'SHA-256' }, async digestStringAsync(_alg, data) { return nodeCrypto.createHash('sha256').update(data).digest('hex'); } };
 mocks['expo-document-picker'] = { async getDocumentAsync() { return { canceled: true, assets: null }; } };
@@ -109,4 +115,4 @@ function wrap(nativeDb) {
 function openDb() { return wrap(new DatabaseSync(':memory:')); }
 mocks['expo-sqlite'] = { openDatabaseAsync: async () => openDb() };
 
-module.exports = { clock, scheduled, cancelled, openDb, fs, secure };
+module.exports = { clock, scheduled, cancelled, dismissed, nativeTimerCalls, openDb, fs, secure };

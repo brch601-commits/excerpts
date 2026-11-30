@@ -16,6 +16,7 @@ export const CHANNELS = {
   timers: 'timers',
   reminders: 'reminders',
   reflection: 'reflection',
+  planning: 'planning',
 } as const;
 
 export const TIMER_SOUND = 'timer_done.wav';
@@ -55,7 +56,13 @@ export async function configureNotifications(): Promise<void> {
     });
     await Notifications.setNotificationChannelAsync(CHANNELS.reflection, {
       name: 'End of day reflection',
-      description: 'The evening prompt to write three things you are grateful for.',
+      description: 'The evening prompt to write three things you are grateful for, and the month-end Gratitude Fortress.',
+      importance: Notifications.AndroidImportance.DEFAULT,
+      lockscreenVisibility: Notifications.AndroidNotificationVisibility.PRIVATE,
+    });
+    await Notifications.setNotificationChannelAsync(CHANNELS.planning, {
+      name: 'Morning plan',
+      description: 'The morning reminder to plan your day.',
       importance: Notifications.AndroidImportance.DEFAULT,
       lockscreenVisibility: Notifications.AndroidNotificationVisibility.PRIVATE,
     });
@@ -199,14 +206,78 @@ export async function scheduleEndOfDayPrompt(
   }
 }
 
-export type NotificationKind = 'task-reminder' | 'timer-expiry' | 'end-of-day';
+/** Daily morning prompt to plan the day. Returns the new notification id (or null). */
+export async function scheduleMorningPrompt(
+  time: string,
+  previousId: string | null | undefined,
+): Promise<string | null> {
+  await cancelNotification(previousId);
+  const allowed = await ensureNotificationPermission();
+  if (!allowed) return null;
+  const { hour, minute } = parseTimeString(time);
+  try {
+    return await Notifications.scheduleNotificationAsync({
+      content: {
+        title: 'Plan your day',
+        body: 'Good morning. Decide what matters today and give each task its time.',
+        sound: 'default',
+        data: { kind: 'morning' },
+      },
+      trigger: {
+        type: Notifications.SchedulableTriggerInputTypes.DAILY,
+        hour,
+        minute,
+        channelId: CHANNELS.planning,
+      },
+    });
+  } catch {
+    return null;
+  }
+}
+
+/** When the month-end fortress alert fires for `monthKey` (YYYY-MM): the last day at 20:00. */
+export function fortressFireDate(monthKey: string): Date {
+  const [y, m] = monthKey.split('-').map(Number);
+  const lastDay = new Date(y, m, 0).getDate(); // day 0 of the next month
+  return new Date(y, m - 1, lastDay, 20, 0, 0, 0);
+}
+
+/**
+ * One-shot alert on the last evening of the month that opens that month's
+ * Gratitude Fortress. Returns the notification id (or null if denied / past).
+ */
+export async function scheduleFortressPrompt(
+  monthKey: string,
+  previousId: string | null | undefined,
+): Promise<string | null> {
+  await cancelNotification(previousId);
+  const fireAt = fortressFireDate(monthKey);
+  if (fireAt.getTime() <= Date.now() + 1000) return null;
+  const allowed = await ensureNotificationPermission();
+  if (!allowed) return null;
+  try {
+    return await Notifications.scheduleNotificationAsync({
+      content: {
+        title: 'Your Gratitude Fortress is ready',
+        body: 'The month is ending. See everything you were grateful for, finished and built this month.',
+        sound: 'default',
+        data: { kind: 'fortress', month: monthKey },
+      },
+      trigger: dateTrigger(fireAt, CHANNELS.reflection),
+    });
+  } catch {
+    return null;
+  }
+}
+
+export type NotificationKind = 'task-reminder' | 'timer-expiry' | 'end-of-day' | 'morning' | 'fortress' | 'running-timer';
 
 export function readNotificationKind(
   response: Notifications.NotificationResponse | null | undefined,
-): { kind: NotificationKind; taskId?: number } | null {
+): { kind: NotificationKind; taskId?: number; month?: string } | null {
   const data = response?.notification?.request?.content?.data as
-    | { kind?: NotificationKind; taskId?: number }
+    | { kind?: NotificationKind; taskId?: number; month?: string }
     | undefined;
   if (!data?.kind) return null;
-  return { kind: data.kind, taskId: data.taskId };
+  return { kind: data.kind, taskId: data.taskId, month: data.month };
 }

@@ -10,10 +10,12 @@ import { CelebrationProvider } from '@/components/celebration/CelebrationProvide
 import { LockScreen, PrivacyCurtain } from '@/components/LockScreen';
 import { DATABASE_NAME, initializeDatabase } from '@/db/client';
 import { getGratitude } from '@/db/repositories/gratitude';
+import { useGlobalTimerAlerts } from '@/hooks/useGlobalTimerAlerts';
 import { useNotificationRouting } from '@/hooks/useNotificationRouting';
 import { installCrashLogger, recordError } from '@/services/crashLog';
+import { currentMonthKey } from '@/services/fortress';
 import { cleanupOrphanedMedia, ensureMediaDirectories } from '@/services/media';
-import { scheduleEndOfDayPrompt } from '@/services/notifications';
+import { scheduleEndOfDayPrompt, scheduleFortressPrompt, scheduleMorningPrompt } from '@/services/notifications';
 import { getTodaysQuote } from '@/services/quoteRotation';
 import { AppProvider, useApp } from '@/state/AppProvider';
 import { LockProvider, useLock } from '@/state/LockProvider';
@@ -87,6 +89,7 @@ function RootNavigator() {
   }, [ready]);
 
   useNotificationRouting();
+  useGlobalTimerAlerts();
   usePostUnlockChores();
 
   return (
@@ -108,6 +111,8 @@ function RootNavigator() {
         <Stack.Screen name="day/[date]" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="settings" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="upgrade" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="fortress/index" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="fortress/[month]" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="wrap-up" options={{ presentation: 'modal' }} />
       </Stack>
       {locked || curtain ? (
@@ -123,7 +128,8 @@ function RootNavigator() {
  * Work that must happen right after the gate opens:
  *  - lock today's discipline quote (and roll over at midnight),
  *  - reclaim orphaned media files,
- *  - make sure the end-of-day prompt is scheduled,
+ *  - make sure the end-of-day and morning prompts are scheduled,
+ *  - keep the month-end Gratitude Fortress alert pointed at the current month,
  *  - open the gratitude wrap-up once per evening when it is time.
  */
 function usePostUnlockChores() {
@@ -152,6 +158,16 @@ function usePostUnlockChores() {
           const id = await scheduleEndOfDayPrompt(settings.end_of_day_time, null);
           if (id && !cancelled) await updateSettings({ end_of_day_notification_id: id });
         }
+        if (settings.morning_enabled && !settings.morning_notification_id) {
+          const id = await scheduleMorningPrompt(settings.morning_time, null);
+          if (id && !cancelled) await updateSettings({ morning_notification_id: id });
+        }
+      }
+      // Month-end fortress alert: a one-shot per month, re-armed when the month changes.
+      const month = currentMonthKey(today);
+      if (settings.fortress_enabled && settings.fortress_notification_month !== month) {
+        const id = await scheduleFortressPrompt(month, settings.fortress_notification_id);
+        if (!cancelled) await updateSettings({ fortress_notification_id: id ?? '', fortress_notification_month: month });
       }
       // Evening prompt: once per calendar day, only after the configured time.
       const due = combineDateAndTime(today, settings.end_of_day_time).getTime() <= Date.now();

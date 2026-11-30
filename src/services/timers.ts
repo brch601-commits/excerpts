@@ -10,6 +10,7 @@ import {
   writeTimerState,
 } from '@/db/repositories/tasks';
 import { cancelNotification, scheduleTaskReminder, scheduleTimerExpiry } from '@/services/notifications';
+import { dismissRunningTimerNotification, showRunningTimerNotification } from '@/services/timerNotification';
 import type { Task, TimerMode } from '@/types';
 import { formatDuration, formatOvertime } from '@/utils/format';
 
@@ -94,6 +95,7 @@ async function closeRunningSegment(db: SQLiteDatabase, task: Task, now: number):
   const segmentOvertime = Math.max(0, overtimeTotal - previousOvertime);
 
   await cancelNotification(task.timer_notification_id);
+  dismissRunningTimerNotification().catch(() => undefined);
 
   await db.withTransactionAsync(async () => {
     await insertTimeLog(db, {
@@ -168,7 +170,9 @@ export async function startTaskTimer(
     active_timer_started_at: now,
     timer_notification_id: notificationId,
   });
-  return getTask(db, task.id);
+  const started = await getTask(db, task.id);
+  if (started) showRunningTimerNotification(started, computeTimerSnapshot(started)).catch(() => undefined);
+  return started;
 }
 
 export async function toggleTaskTimer(db: SQLiteDatabase, taskId: number): Promise<Task | null> {
@@ -209,6 +213,7 @@ export async function resetTaskTimer(db: SQLiteDatabase, taskId: number): Promis
   const task = await getTask(db, taskId);
   if (!task) return null;
   await cancelNotification(task.timer_notification_id);
+  dismissRunningTimerNotification().catch(() => undefined);
   await resetTaskTimerRow(db, taskId);
   return getTask(db, taskId);
 }

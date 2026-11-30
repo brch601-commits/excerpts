@@ -12,7 +12,7 @@ import { Txt } from '@/components/ui/Typography';
 import { completeOnboarding, setDisplayName } from '@/db/repositories/profile';
 import { armLock, authenticateWithBiometrics, checkBiometrics, openBiometricEnrollment, type BiometricAvailability } from '@/services/auth';
 import { hapticSuccess } from '@/services/haptics';
-import { ensureNotificationPermission, scheduleEndOfDayPrompt } from '@/services/notifications';
+import { ensureNotificationPermission, scheduleEndOfDayPrompt, scheduleMorningPrompt } from '@/services/notifications';
 import { useApp } from '@/state/AppProvider';
 import { useLock } from '@/state/LockProvider';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -79,7 +79,8 @@ export default function SetupScreen() {
       const allowed = await ensureNotificationPermission();
       if (allowed) {
         const id = await scheduleEndOfDayPrompt(settings.end_of_day_time, settings.end_of_day_notification_id);
-        await updateSettings({ end_of_day_notification_id: id ?? '' });
+        const morningId = settings.morning_enabled ? await scheduleMorningPrompt(settings.morning_time, settings.morning_notification_id) : null;
+        await updateSettings({ end_of_day_notification_id: id ?? '', morning_notification_id: morningId ?? '' });
       }
       router.replace('/(tabs)');
     } finally {

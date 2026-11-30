@@ -19,7 +19,6 @@ import { completionByDateRange, getRunningTask, listTasksForDate } from '@/db/re
 import { useAsyncData } from '@/hooks/useAsyncData';
 import { useTaskActions } from '@/hooks/useTaskActions';
 import { useTicker } from '@/hooks/useTicker';
-import { useTimerAlerts } from '@/hooks/useTimerAlerts';
 import { computeTimerSnapshot } from '@/services/timers';
 import { useApp } from '@/state/AppProvider';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -34,7 +33,7 @@ export default function CalendarScreen() {
   const router = useRouter();
   const db = useSQLiteContext();
   const { today, bumpData } = useApp();
-  const params = useLocalSearchParams<{ date?: string }>();
+  const params = useLocalSearchParams<{ date?: string; plan?: string }>();
   const actions = useTaskActions();
 
   const [selected, setSelected] = useState<DateKey>(today);
@@ -45,13 +44,18 @@ export default function CalendarScreen() {
   const [detailId, setDetailId] = useState<number | null>(null);
   const [menuTask, setMenuTask] = useState<Task | null>(null);
 
-  // Deep link from a notification tap: /calendar?date=YYYY-MM-DD
+  // Deep link from a notification tap: /calendar?date=YYYY-MM-DD[&plan=1]
   useEffect(() => {
     if (params.date && isValidDateKey(params.date)) {
       setSelected(params.date);
       setMonthKey(startOfMonth(params.date));
+      if (params.plan === '1') {
+        // The morning prompt lands straight in "add a task" for today.
+        setEditing(null);
+        setFormOpen(true);
+      }
     }
-  }, [params.date]);
+  }, [params.date, params.plan]);
 
   const range = useMemo(() => {
     if (mode === 'week') {
@@ -77,7 +81,6 @@ export default function CalendarScreen() {
   const runningTask = data?.runningTask ?? null;
   const running = runningTask !== null;
   const now = useTicker(running);
-  useTimerAlerts(tasks, now);
   const detail = detailId === null ? null : tasks.find((t) => t.id === detailId) ?? null;
 
   const completed = tasks.filter((t) => t.is_completed === 1).length;

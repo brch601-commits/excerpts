@@ -6,6 +6,7 @@ import { useEffect, useRef } from 'react';
 import { getTask } from '@/db/repositories/tasks';
 import { readNotificationKind } from '@/services/notifications';
 import { useLock } from '@/state/LockProvider';
+import { todayKey } from '@/utils/dates';
 
 /**
  * Routes notification taps to the right screen — but only once the
@@ -22,11 +23,20 @@ export function useNotificationRouting(): void {
     const handle = async (response: Notifications.NotificationResponse | null) => {
       const parsed = readNotificationKind(response);
       if (!parsed || !response) return;
-      const id = JSON.stringify(response.notification.request.content.data ?? {});
+      const id = `${response.notification.request.identifier}:${response.notification.date}:${JSON.stringify(response.notification.request.content.data ?? {})}`;
       if (handledIds.current.has(id)) return;
       handledIds.current.add(id);
       if (parsed.kind === 'end-of-day') {
         router.push('/wrap-up');
+        return;
+      }
+      if (parsed.kind === 'morning') {
+        router.push({ pathname: '/(tabs)/calendar', params: { date: todayKey(), plan: '1' } });
+        return;
+      }
+      if (parsed.kind === 'fortress') {
+        if (parsed.month) router.push({ pathname: '/fortress/[month]', params: { month: parsed.month } });
+        else router.push('/fortress');
         return;
       }
       if (parsed.taskId) {

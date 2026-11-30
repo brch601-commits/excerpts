@@ -29,6 +29,7 @@ import {
 } from '@/db/repositories/notes';
 import { hapticWarning } from '@/services/haptics';
 import { deleteMediaFile, deleteMediaFiles } from '@/services/media';
+import { prepareMicrophone } from '@/services/microphone';
 import { choosePhotoSource } from '@/services/photos';
 import { useApp } from '@/state/AppProvider';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -52,6 +53,9 @@ export default function NoteEditorScreen() {
   const [attachments, setAttachments] = useState<NoteAttachment[]>([]);
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [recorderOpen, setRecorderOpen] = useState(false);
+  const openRecorder = async () => {
+    if (await prepareMicrophone()) setRecorderOpen(true);
+  };
   const [menuOpen, setMenuOpen] = useState(false);
   const [folderPickerOpen, setFolderPickerOpen] = useState(false);
   const history = useEditorHistory([newBlock('body')]);
@@ -288,7 +292,7 @@ export default function NoteEditorScreen() {
             italic={!!focused?.italic}
             onToggleBold={() => toggleStyle('bold')}
             onToggleItalic={() => toggleStyle('italic')}
-            onRecord={() => setRecorderOpen(true)}
+            onRecord={openRecorder}
             onPhoto={() =>
               choosePhotoSource(async (relativePath) => {
                 await addNoteAttachment(db, { note_id: noteId, type: 'image', local_uri: relativePath, duration_seconds: null });
@@ -321,7 +325,7 @@ export default function NoteEditorScreen() {
               ]
             : []),
           { key: 'folder', label: 'Move to folder', icon: 'folder', onPress: () => setFolderPickerOpen(true) },
-          { key: 'audio', label: 'Record voice clip', icon: 'mic', onPress: () => setRecorderOpen(true) },
+          { key: 'audio', label: 'Record voice clip', icon: 'mic', onPress: openRecorder },
           { key: 'delete', label: isChecklist ? 'Delete checklist' : 'Delete note', icon: 'trash-2', destructive: true, onPress: confirmDeleteNote },
         ]}
       />

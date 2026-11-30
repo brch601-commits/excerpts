@@ -132,6 +132,18 @@ export default function SettingsScreen() {
       )}
 
       {section(
+        'Morning plan',
+        <View style={{ gap: 8 }}>
+          {row(
+            'Plan-your-day reminder',
+            settings.morning_enabled ? `A notification every morning at ${format12h(settings.morning_time)}. Tap it to add today's tasks.` : 'Off. Turn it on to get a nudge to plan each morning.',
+            toggle(settings.morning_enabled, (v) => updateSettings({ morning_enabled: v })),
+          )}
+          {settings.morning_enabled ? <ClockPicker value={settings.morning_time} onChange={(v) => updateSettings({ morning_time: v })} caption={(t) => `Remind me every morning at ${t}`} /> : null}
+        </View>,
+      )}
+
+      {section(
         'End of day',
         <View style={{ gap: 8 }}>
           {row('Reflection prompt', `A local notification and the wrap-up screen at ${format12h(settings.end_of_day_time)}`, null)}
@@ -151,6 +163,12 @@ export default function SettingsScreen() {
               }}
             />,
           )}
+          {row(
+            'My Gratitude Fortress',
+            settings.fortress_enabled ? 'On the last evening of each month a notification opens the month\'s compilation.' : 'The month-end notification is off. The fortress is still built; open it from Home.',
+            toggle(settings.fortress_enabled, (v) => updateSettings({ fortress_enabled: v })),
+          )}
+          <Button label="Open My Gratitude Fortress" icon="shield" size="sm" variant="secondary" onPress={() => router.push('/fortress')} />
           {Platform.OS === 'android'
             ? row(
                 'Exact alarms',

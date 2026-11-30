@@ -20,6 +20,8 @@ const media = require('@/services/media');
 const dates = require('@/utils/dates');
 const fmt = require('@/utils/format');
 const auth = require('@/services/auth');
+const notifications = require('@/services/notifications');
+const fortress = require('@/services/fortress');
 
 let passed = 0;
 async function test(name, fn) {
@@ -458,6 +460,161 @@ async function test(name, fn) {
     assert.strictEqual((await notesRepo.listNotes(db, { kind: 'all' }, 'grocer', 'checklist')).length, 1);
     await settingsRepo.saveSettings(db, { block_screenshots: false });
     assert.strictEqual((await settingsRepo.loadSettings(db)).block_screenshots, false);
+  });
+
+  await test('migration v4 seeds morning + fortress settings; defaults agree', async () => {
+    const st = await settingsRepo.loadSettings(db);
+    assert.strictEqual(st.morning_enabled, true);
+    assert.strictEqual(st.morning_time, '07:30');
+    assert.strictEqual(st.fortress_enabled, true);
+    assert.strictEqual(st.fortress_notification_month, '');
+    const row = await db.getFirstAsync("SELECT value FROM app_settings WHERE key = 'morning_time'");
+    assert.strictEqual(row.value, '07:30');
+    for (const key of Object.keys(settingsRepo.DEFAULT_SETTINGS)) {
+      assert.ok(key in st, `loadSettings exposes ${key}`);
+    }
+  });
+
+  await test('running timer shows in the notification bar and is dismissed on pause/complete', async () => {
+    const before = H.scheduled.length;
+    const flush = () => new Promise((r) => setTimeout(r, 10));
+    const t = await tasksRepo.createTask(db, { date: '2026-11-27', title: 'Bar test', allocated_seconds: 600 });
+    await timers.startTaskTimer(db, t.id);
+    await flush(); // the bar entry is posted fire-and-forget after the timer state is written
+    const bar = H.scheduled.slice(before).find((n) => n.identifier === 'excerpts-running-timer');
+    assert.ok(bar, 'fallback sticky notification posted while running');
+    assert.strictEqual(bar.content.sticky, true);
+    assert.strictEqual(bar.content.data.kind, 'running-timer');
+    assert.ok(/Ends at/.test(bar.content.body), bar.content.body);
+    const expiry = H.scheduled.slice(before).find((n) => n.content.data && n.content.data.kind === 'timer-expiry');
+    assert.ok(expiry, 'expiry alert scheduled with the beep');
+    assert.strictEqual(expiry.content.sound, 'timer_done.wav');
+    const dismissedBefore = H.dismissed.length;
+    await timers.pauseTaskTimer(db, t.id);
+    await flush();
+    assert.ok(H.dismissed.length > dismissedBefore, 'bar entry dismissed on pause');
+    assert.ok(H.dismissed.includes('excerpts-running-timer'));
+    // Overtime wording once the allocation is used up.
+    await timers.startTaskTimer(db, t.id);
+    H.clock.advance(700 * 1000);
+    const snap = timers.computeTimerSnapshot(await tasksRepo.getTask(db, t.id));
+    assert.strictEqual(snap.isOvertime, true);
+    const timerNotif = require('@/services/timerNotification');
+    const before2 = H.scheduled.length;
+    await timerNotif.showRunningTimerNotification(await tasksRepo.getTask(db, t.id), snap);
+    const over = H.scheduled.slice(before2).find((n) => n.identifier === 'excerpts-running-timer');
+    assert.ok(/Over the allocated time/.test(over.content.body));
+    await timers.setTaskCompletion(db, t.id, true);
+    await flush();
+    assert.ok(H.dismissed.length >= dismissedBefore + 2, 'dismissed again on completion');
+  });
+
+  await test('morning prompt and month-end fortress alert', async () => {
+    const id = await notifications.scheduleMorningPrompt('06:45', null);
+    const n = H.scheduled.find((x) => x.id === id);
+    assert.strictEqual(n.trigger.type, 'daily');
+    assert.strictEqual(n.trigger.hour, 6);
+    assert.strictEqual(n.trigger.minute, 45);
+    assert.strictEqual(n.content.data.kind, 'morning');
+    const id2 = await notifications.scheduleMorningPrompt('07:00', id);
+    assert.ok(H.cancelled.includes(id), 'previous morning prompt cancelled when rescheduled');
+    assert.notStrictEqual(id2, id);
+
+    const fire = notifications.fortressFireDate('2026-11');
+    assert.strictEqual(fire.getDate(), 30);
+    assert.strictEqual(fire.getMonth(), 10);
+    assert.strictEqual(fire.getHours(), 20);
+    assert.strictEqual(notifications.fortressFireDate('2026-02').getDate(), 28);
+    assert.strictEqual(notifications.fortressFireDate('2028-02').getDate(), 29);
+    // Fake clock is 2026-11-27: this month's alert is still ahead.
+    const fid = await notifications.scheduleFortressPrompt('2026-11', null);
+    const fn = H.scheduled.find((x) => x.id === fid);
+    assert.strictEqual(fn.trigger.type, 'date');
+    assert.strictEqual(fn.content.data.kind, 'fortress');
+    assert.strictEqual(fn.content.data.month, '2026-11');
+    // A month already over cannot be scheduled.
+    assert.strictEqual(await notifications.scheduleFortressPrompt('2026-10', fid), null);
+    assert.ok(H.cancelled.includes(fid));
+    const parsed = notifications.readNotificationKind({ notification: { request: { content: { data: { kind: 'fortress', month: '2026-11' } } } } });
+    assert.deepStrictEqual(parsed, { kind: 'fortress', taskId: undefined, month: '2026-11' });
+  });
+
+  await test('gratitude fortress: month keys, due window and compilation', async () => {
+    assert.strictEqual(fortress.previousMonthKey('2026-01'), '2025-12');
+    assert.strictEqual(fortress.nextMonthKey('2026-12'), '2027-01');
+    assert.strictEqual(fortress.isValidMonthKey('2026-13'), false);
+    assert.strictEqual(fortress.isValidMonthKey('2026-07'), true);
+    assert.deepStrictEqual(fortress.monthRange('2026-02'), { from: '2026-02-01', to: '2026-02-28' });
+    assert.strictEqual(fortress.fortressDueMonth('2026-11-29'), '2026-11');
+    assert.strictEqual(fortress.fortressDueMonth('2026-11-28'), '2026-11');
+    assert.strictEqual(fortress.fortressDueMonth('2026-12-03'), '2026-11');
+    assert.strictEqual(fortress.fortressDueMonth('2026-12-15'), null);
+    assert.strictEqual(fortress.monthTitle('2026-11'), 'November 2026');
+
+    // Build a small month in the past so nothing else in the suite interferes.
+    const m = '2025-03';
+    await gratitudeRepo.saveGratitude(db, { date: '2025-03-01', items: ['Sun', 'Coffee', ''], wasSuccessfulDay: true });
+    await gratitudeRepo.saveGratitude(db, { date: '2025-03-02', items: ['Sleep', '', ''], wasSuccessfulDay: true });
+    await gratitudeRepo.saveGratitude(db, { date: '2025-03-04', items: ['Rain', 'Books', 'Calls'], wasSuccessfulDay: false });
+    const a = await tasksRepo.createTask(db, { date: '2025-03-01', title: 'Ship it', allocated_seconds: 600 });
+    const b = await tasksRepo.createTask(db, { date: '2025-03-01', title: 'Late one', allocated_seconds: 60 });
+    await tasksRepo.createTask(db, { date: '2025-03-02', title: 'Skipped', allocated_seconds: 0 });
+    await tasksRepo.writeTimerState(db, a.id, { active_timer_mode: 'countdown', active_timer_started_at: null, timer_notification_id: null, time_spent_seconds: 500, overtime_seconds: 0 });
+    await tasksRepo.writeTimerState(db, b.id, { active_timer_mode: 'countdown', active_timer_started_at: null, timer_notification_id: null, time_spent_seconds: 90, overtime_seconds: 30, is_overtime: 1 });
+    await timers.setTaskCompletion(db, a.id, true);
+    await timers.setTaskCompletion(db, b.id, true);
+    await journalRepo.addEntry(db, '2025-03-01', 'First entry of March');
+    await journalRepo.addEntry(db, '2025-03-01', 'Second one');
+    await journalRepo.addEntry(db, '2025-03-05', 'Later');
+    await moneyRepo.setBudget(db, '2025-03-01', 50, 'USD');
+    await moneyRepo.setBudget(db, '2025-03-02', 20, 'USD');
+    await moneyRepo.addExpense(db, { date: '2025-03-01', amount: 12.5, description: 'Lunch', category: 'Food' });
+    await moneyRepo.addExpense(db, { date: '2025-03-02', amount: 25, description: 'Taxi', category: 'Transport' });
+
+    const rows = await fortress.listFortressMonths(db);
+    const row = rows.find((r) => r.month === m);
+    assert.ok(row, 'month listed');
+    assert.strictEqual(row.gratitude_days, 3);
+    assert.strictEqual(row.successful_days, 2);
+    assert.strictEqual(row.bricks, 6);
+    assert.strictEqual(row.tasks_total, 3);
+    assert.strictEqual(row.tasks_completed, 2);
+    assert.strictEqual(row.journal_entries, 3);
+    assert.strictEqual(row.spent, 37.5);
+    assert.ok(rows.every((r, i) => i === 0 || rows[i - 1].month > r.month), 'newest first');
+
+    const f = await fortress.buildFortress(db, m, '2026-11-27');
+    assert.strictEqual(f.title, 'March 2025');
+    assert.strictEqual(f.inProgress, false);
+    assert.strictEqual(f.daysInMonth, 31);
+    assert.strictEqual(f.daysElapsed, 31);
+    assert.strictEqual(f.bricks.length, 6);
+    assert.deepStrictEqual(f.bricks[0], { date: '2025-03-01', index: 1, text: 'Sun', successful: true });
+    assert.deepStrictEqual(f.successfulDays, ['2025-03-01', '2025-03-02']);
+    assert.strictEqual(f.longestSuccessStreak, 2);
+    assert.strictEqual(f.reflectedDays, 3);
+    assert.strictEqual(f.tasksTotal, 3);
+    assert.strictEqual(f.tasksCompleted, 2);
+    assert.deepStrictEqual(f.completedTasks.map((t) => t.title), ['Ship it', 'Late one']);
+    assert.strictEqual(f.timeSpentSeconds, 590);
+    assert.strictEqual(f.overtimeSeconds, 30);
+    assert.strictEqual(f.onTimeTasks, 1);
+    assert.deepStrictEqual(f.bestDay, { date: '2025-03-01', completed: 2 });
+    assert.strictEqual(f.journalEntries.length, 3);
+    assert.strictEqual(f.journalDays, 2);
+    assert.strictEqual(f.journalEntries[0].preview, 'First entry of March');
+    assert.strictEqual(f.spent, 37.5);
+    assert.strictEqual(f.budgeted, 70);
+    assert.strictEqual(f.budgetedDays, 2);
+    assert.strictEqual(f.daysWithinBudget, 1);
+    assert.strictEqual(f.categories[0].category, 'Transport');
+
+    const current = await fortress.buildFortress(db, '2026-11', '2026-11-27');
+    assert.strictEqual(current.inProgress, true);
+    assert.strictEqual(current.daysElapsed, 27);
+    const empty = await fortress.buildFortress(db, '2024-01', '2026-11-27');
+    assert.strictEqual(empty.bricks.length, 0);
+    assert.strictEqual(empty.bestDay, null);
   });
 
   await test('auth helpers', async () => {

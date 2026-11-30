@@ -117,6 +117,7 @@ export default function WrapUpScreen() {
           </Card>
         ) : null}
         <Button label="Done" size="lg" fullWidth onPress={() => router.back()} />
+        <Button label="See it in My Gratitude Fortress" icon="shield" variant="ghost" fullWidth onPress={() => { router.back(); router.push({ pathname: '/fortress/[month]', params: { month: date.slice(0, 7) } }); }} />
       </Screen>
     );
   }

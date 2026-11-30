@@ -13,7 +13,7 @@ import { AppState, type AppStateStatus } from 'react-native';
 import { getProfile } from '@/db/repositories/profile';
 import { loadSettings, saveSettings } from '@/db/repositories/settings';
 import { setHapticsEnabled } from '@/services/haptics';
-import { configureNotifications, scheduleEndOfDayPrompt } from '@/services/notifications';
+import { cancelNotification, configureNotifications, scheduleEndOfDayPrompt, scheduleFortressPrompt, scheduleMorningPrompt } from '@/services/notifications';
 import type { AppSettings, DateKey, UserProfile } from '@/types';
 import { msUntilNextMidnight, todayKey } from '@/utils/dates';
 
@@ -53,6 +53,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (patch.end_of_day_time !== undefined) {
         const id = await scheduleEndOfDayPrompt(next.end_of_day_time, next.end_of_day_notification_id);
         await saveSettings(db, { end_of_day_notification_id: id ?? '' });
+        setSettings(await loadSettings(db));
+      }
+      if (patch.morning_time !== undefined || patch.morning_enabled !== undefined) {
+        let id: string | null = null;
+        if (next.morning_enabled) {
+          id = await scheduleMorningPrompt(next.morning_time, next.morning_notification_id);
+        } else {
+          await cancelNotification(next.morning_notification_id);
+        }
+        await saveSettings(db, { morning_notification_id: id ?? '' });
+        setSettings(await loadSettings(db));
+      }
+      if (patch.fortress_enabled !== undefined) {
+        const month = todayKey().slice(0, 7);
+        let id: string | null = null;
+        if (next.fortress_enabled) {
+          id = await scheduleFortressPrompt(month, next.fortress_notification_id);
+        } else {
+          await cancelNotification(next.fortress_notification_id);
+        }
+        await saveSettings(db, { fortress_notification_id: id ?? '', fortress_notification_month: next.fortress_enabled ? month : '' });
         setSettings(await loadSettings(db));
       }
     },

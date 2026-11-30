@@ -179,6 +179,13 @@ export interface AppSettings {
   premium_code: string;
   last_backup_at: string; // ISO datetime or ''
   upsell_shown_date: DateKey;
+  morning_enabled: boolean;
+  morning_time: string; // "HH:MM"
+  morning_notification_id: string;
+  fortress_enabled: boolean;
+  fortress_notification_id: string;
+  fortress_notification_month: string; // "YYYY-MM" the scheduled month-end alert is for
+  fortress_seen_month: string; // last "YYYY-MM" whose fortress the user has opened
 }
 
 export interface DayStats {

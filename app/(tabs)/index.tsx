@@ -5,6 +5,7 @@ import { Pressable, View } from 'react-native';
 
 import { MetricCard } from '@/components/dashboard/MetricCard';
 import { QuickActions } from '@/components/dashboard/QuickActions';
+import { FortressNudge } from '@/components/dashboard/FortressNudge';
 import { QuoteCard } from '@/components/dashboard/QuoteCard';
 import { newBlock } from '@/components/editor/BlockEditor';
 import { RunningTaskBanner } from '@/components/tasks/RunningTaskBanner';
@@ -24,8 +25,8 @@ import { listTasksForDate } from '@/db/repositories/tasks';
 import { useAsyncData } from '@/hooks/useAsyncData';
 import { useTaskActions } from '@/hooks/useTaskActions';
 import { useTicker } from '@/hooks/useTicker';
-import { useTimerAlerts } from '@/hooks/useTimerAlerts';
 import { dayStats } from '@/services/analytics';
+import { fortressDueMonth } from '@/services/fortress';
 import { getTodaysQuote } from '@/services/quoteRotation';
 import { computeTimerSnapshot } from '@/services/timers';
 import { useApp } from '@/state/AppProvider';
@@ -65,7 +66,6 @@ export default function HomeScreen() {
   const tasks = data?.tasks ?? [];
   const running = tasks.find((t) => t.active_timer_started_at !== null);
   const now = useTicker(!!running);
-  useTimerAlerts(tasks, now);
   const runningSnap = running ? computeTimerSnapshot(running, now) : null;
   const detail = detailId === null ? null : tasks.find((t) => t.id === detailId) ?? null;
 
@@ -105,6 +105,8 @@ export default function HomeScreen() {
   const liveSpent = timeSpent + (running && runningSnap ? runningSnap.elapsed - running.time_spent_seconds : 0);
   const focusRatio = allocated > 0 ? Math.min(1, liveSpent / allocated) : null;
   const successful = data?.successfulThisWeek ?? 0;
+  const dueMonth = fortressDueMonth(today);
+  const fortressMonth = dueMonth && settings.fortress_seen_month < dueMonth ? dueMonth : null;
   const name = profile?.display_name?.trim() || 'there';
   const hour = new Date().getHours();
 
@@ -112,7 +114,7 @@ export default function HomeScreen() {
     <Screen tabBarInset>
       {/* Header row: grid menu · bell · avatar (reference layout) */}
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-        <IconButton icon="grid" onPress={() => router.push('/settings')} accessibilityLabel="Menu" />
+        <IconButton icon="grid" onPress={() => router.push('/fortress')} accessibilityLabel="My Gratitude Fortress" />
         <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
           <IconButton icon="bell" onPress={() => router.push('/settings')} accessibilityLabel="Reminders" />
           <Pressable
@@ -146,6 +148,8 @@ export default function HomeScreen() {
       </View>
 
       {running ? <RunningTaskBanner task={running} now={now} onPause={() => actions.toggleTimer(running)} onComplete={() => actions.completeNow(running)} /> : null}
+
+      {fortressMonth ? <FortressNudge month={fortressMonth} today={today} onPress={() => router.push({ pathname: '/fortress/[month]', params: { month: fortressMonth } })} /> : null}
 
       <QuoteCard quote={data?.quote ?? null} onSaveToNote={saveQuoteToNote} onSaveToJournal={saveQuoteToJournal} />
 

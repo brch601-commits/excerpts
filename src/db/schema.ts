@@ -201,6 +201,20 @@ export const MIGRATIONS: Migration[] = [
         ('upsell_shown_date', '');`,
     ],
   },
+  {
+    version: 4,
+    statements: [
+      // Morning "plan your day" reminder and the month-end Gratitude Fortress.
+      `INSERT OR IGNORE INTO app_settings (key, value) VALUES
+        ('morning_enabled', '1'),
+        ('morning_time', '07:30'),
+        ('morning_notification_id', ''),
+        ('fortress_enabled', '1'),
+        ('fortress_notification_id', ''),
+        ('fortress_notification_month', ''),
+        ('fortress_seen_month', '');`,
+    ],
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

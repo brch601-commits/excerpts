@@ -87,7 +87,10 @@ excerpts/
 │   ├── journal/[date].tsx        text + voice recordings + photos + that day's gratitude
 │   ├── day/[date].tsx            daily summary (tasks, time vs allocation, overtime, money, gratitude)
 │   ├── wrap-up.tsx               end-of-day modal: 3 gratitudes → success evaluation → celebration
-│   └── settings.tsx              name, threshold, end-of-day time, currency, theme, permissions, lock now
+│   ├── fortress/index.tsx        My Gratitude Fortress: one card per month
+│   ├── fortress/[month].tsx      a month compiled: gratitude bricks, tasks, journal, money
+│   └── settings.tsx              name, threshold, morning plan, end-of-day time, fortress, currency, theme, permissions
+├── modules/timer-notification/   local Expo module (Kotlin): live countdown in the notification bar
 └── src/
     ├── data/disciplineQuotes.ts  370 bundled quotes (id, text, author)
     ├── db/schema.ts · client.ts  13 tables + indexes, PRAGMA user_version migrations
@@ -95,7 +98,10 @@ excerpts/
     ├── services/
     │   ├── quoteRotation.ts      Fisher–Yates queue, one quote locked per date, reshuffle after 370
     │   ├── timers.ts             timestamp-based countdown / stopwatch / overtime engine
-    │   ├── notifications.ts      local-only channels, reminders, timer expiry, daily evening prompt
+    │   ├── notifications.ts      local-only channels, reminders, timer expiry, morning + evening prompts, month-end fortress
+    │   ├── timerNotification.ts  ongoing "timer running" entry (native chronometer, sticky fallback)
+    │   ├── microphone.ts         mic permission + audio mode before the recorder opens
+    │   ├── fortress.ts           month compilation (bricks, towers, tasks, journal, money)
     │   ├── auth.ts               biometric gate (expo-local-authentication + expo-secure-store)
     │   ├── media.ts · photos.ts  app-private files, relative paths, orphan cleanup
     │   ├── analytics.ts          per-day stats, range summaries
@@ -103,7 +109,7 @@ excerpts/
     ├── state/AppProvider.tsx     profile, settings, today (midnight rollover), data invalidation
     ├── state/LockProvider.tsx    cold-start + resume lock, privacy curtain, FLAG_SECURE
     ├── theme/                    tokens + ThemeProvider (system / light / dark)
-    ├── hooks/                    useAsyncData, useTicker, useTaskActions, useTimerAlerts, useNotificationRouting
+    ├── hooks/                    useAsyncData, useTicker, useTaskActions, useGlobalTimerAlerts, useNotificationRouting
     ├── components/               ui primitives, charts (SVG), dashboard cards, tasks, calendar, editor, media, money
     └── utils/                    dates, formatting, ids
 ```
@@ -156,10 +162,33 @@ settings.
 run. Every render computes `elapsed = time_spent + (now − started_at)` from the
 wall clock, so screen locks or a killed JS thread cannot drift the result. When
 the countdown is started a local notification is scheduled for the exact second
-the allocation runs out; the foreground path (`useTimerAlerts`) plays the chime
-and a warning haptic the moment the badge crosses zero and turns red
-(`+mm:ss`). Pausing writes a `task_time_logs` row and the running totals;
-starting a different task auto-pauses the previous one.
+the allocation runs out (channel `timers`, sound `timer_done.wav`, so the phone
+beeps even with the app closed); the foreground path (`useGlobalTimerAlerts`,
+mounted once at the root) plays the chime and a warning haptic the moment the
+badge crosses zero and turns red (`+mm:ss`). Pausing writes a `task_time_logs`
+row and the running totals; starting a different task auto-pauses the previous
+one.
+
+**Timer in the notification bar.** `modules/timer-notification` is a tiny local
+Expo module (Kotlin, framework classes only). While a task runs it posts an
+*ongoing* notification whose clock is Android's own chronometer
+(`setUsesChronometer` + `setChronometerCountDown`), so the remaining time keeps
+ticking in the shade with the app in the background or killed, flips to
+counting up once the allocation is spent, and disappears on pause, reset or
+completion. Tapping it opens the app. If the native module is unavailable
+(iOS, Expo Go) `src/services/timerNotification.ts` falls back to a sticky
+expo-notifications entry showing the end time.
+
+**Voice recording.** The microphone permission and the recording audio mode are
+requested *before* the recorder sheet opens (`src/services/microphone.ts`), so
+the OS dialog never competes with a modal for focus. The sheet then starts
+recording on its own, keeps its own wall-clock counter (independent of the
+native status poll), supports pause/resume, and reports any failure inline
+instead of staying blank.
+
+**Morning plan.** A `DAILY` local notification (channel `planning`, default
+07:30, time and on/off in Settings → Morning plan) says "Plan your day";
+tapping it opens the Calendar on today with the task form already up.
 
 **Daily quote.** First launch (or after 370 shown) builds a Fisher–Yates
 shuffled queue of all ids in `app_settings`. Each day the next id is popped and
@@ -209,6 +238,20 @@ whole database plus every recording and photo (`src/services/backup.ts`,
 `fflate`) and hands the file to the phone's mail app addressed to the user's
 Gmail — Excerpts still never opens a network connection. "Restore from a
 backup file" imports such a zip on any phone.
+
+**My Gratitude Fortress.** `src/services/fortress.ts` compiles a month from
+everything already in SQLite — each non-empty gratitude item is a *brick*,
+each successful day a *tower* — together with the tasks completed (time put
+in, overtime, best day, on-time count), every journal entry (with its
+media counts) and the money (spent vs budgeted, days within budget, by
+category). `app/fortress/index.tsx` lists the months (newest first, the
+current one marked "being built") and `app/fortress/[month].tsx` shows one
+month as a single list, filterable by section, with every row linking to the
+day it came from. A one-shot `DATE` notification fires at 20:00 on the last
+day of each month (re-armed automatically when the month changes) and deep-
+links straight into that month; around the turn of the month Home also shows
+a nudge card until the fortress is opened. Entry points: the grid button on
+Home, the Insights tab, the wrap-up result screen and Settings.
 
 **Empty states / division by zero.** `safePercent()` returns `null` when the
 denominator is zero; rings render an empty track and labels show "—".

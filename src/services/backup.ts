@@ -54,7 +54,14 @@ export interface BackupManifest {
 }
 
 /** Settings that describe this device, not the user's data. */
-const DEVICE_ONLY_SETTINGS = new Set(['end_of_day_notification_id', 'eod_prompted_date', 'upsell_shown_date']);
+const DEVICE_ONLY_SETTINGS = new Set([
+  'end_of_day_notification_id',
+  'eod_prompted_date',
+  'upsell_shown_date',
+  'morning_notification_id',
+  'fortress_notification_id',
+  'fortress_notification_month',
+]);
 
 export async function exportManifest(db: SQLiteDatabase, appVersion: string): Promise<BackupManifest> {
   const tables = {} as Record<TableName, Row[]>;

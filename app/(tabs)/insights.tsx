@@ -1,3 +1,4 @@
+import { Feather } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import React, { useState } from 'react';
@@ -210,6 +211,23 @@ export default function InsightsScreen() {
             </Pressable>
           ))}
       </View>
+
+      <Card variant="navy" onPress={() => router.push('/fortress')}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+          <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(255,255,255,0.12)', alignItems: 'center', justifyContent: 'center' }}>
+            <Feather name="shield" size={20} color="#FFFFFF" />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Txt variant="heading" style={{ color: '#FFFFFF' }}>
+              My Gratitude Fortress
+            </Txt>
+            <Txt variant="caption" style={{ color: 'rgba(255,255,255,0.72)' }}>
+              Month by month: every brick of gratitude, successful day, task, entry and expense in one list.
+            </Txt>
+          </View>
+          <Feather name="chevron-right" size={18} color={theme.colors.navIcon} />
+        </View>
+      </Card>
     </Screen>
   );
 }

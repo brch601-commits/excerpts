@@ -21,6 +21,13 @@ export const DEFAULT_SETTINGS: AppSettings = {
   premium_code: '',
   last_backup_at: '',
   upsell_shown_date: '',
+  morning_enabled: true,
+  morning_time: '07:30',
+  morning_notification_id: '',
+  fortress_enabled: true,
+  fortress_notification_id: '',
+  fortress_notification_month: '',
+  fortress_seen_month: '',
 };
 
 type SettingKey = keyof AppSettings;
