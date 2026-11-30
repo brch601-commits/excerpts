@@ -1,5 +1,5 @@
 -- Excerpts Cloud — accountability partners, joint lists, journal video.
--- Run after 0001_init.sql (SQL Editor → paste → Run).
+-- Run after 20261130000001_init.sql (the "Set up cloud" workflow does this; or SQL Editor → paste → Run).
 
 -- ---------------------------------------------------------------- pairs & links
 -- A pair is two accounts; a link is what one of them grants the other.

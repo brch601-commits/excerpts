@@ -68,9 +68,25 @@ jobs:
       - name: Install JS dependencies
         run: npm install
 
-      - name: Report cloud configuration
+      # The project URL and anon key come either from the EXPO_PUBLIC_* secrets or, when the
+      # "Set up cloud" workflow's secrets exist, straight from the Supabase Management API.
+      - name: Resolve cloud configuration
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          REF: ${{ secrets.SUPABASE_PROJECT_REF }}
         run: |
-          if [ -n "$EXPO_PUBLIC_SUPABASE_URL" ]; then echo "Supabase URL configured"; else echo "::warning::EXPO_PUBLIC_SUPABASE_URL secret is not set — the APK will run offline-only"; fi
+          if [ -z "$EXPO_PUBLIC_SUPABASE_URL" ] && [ -n "$SUPABASE_ACCESS_TOKEN" ] && [ -n "$REF" ]; then
+            anon=$(curl -sf -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" "https://api.supabase.com/v1/projects/$REF/api-keys?reveal=true" | jq -r '.[] | select(.name == "anon") | .api_key')
+            if [ -n "$anon" ] && [ "$anon" != "null" ]; then
+              echo "::add-mask::$anon"
+              echo "EXPO_PUBLIC_SUPABASE_URL=https://$REF.supabase.co" >> "$GITHUB_ENV"
+              echo "EXPO_PUBLIC_SUPABASE_ANON_KEY=$anon" >> "$GITHUB_ENV"
+              echo "Supabase settings read from project $REF"
+            else
+              echo "::warning::Could not read the anon key for $REF — the APK will run offline-only"
+            fi
+          elif [ -n "$EXPO_PUBLIC_SUPABASE_URL" ]; then echo "Supabase URL configured from secrets"
+          else echo "::warning::No Supabase secrets — the APK will run offline-only (see cloud/supabase/SETUP.md)"; fi
 
       - name: Align native package versions with the Expo SDK
         run: npx expo install --fix

@@ -1,136 +1,104 @@
-# Excerpts Cloud — setting up the cloud side
+# Excerpts Cloud — going live
 
-The app in `cloud/` is the same Excerpts, plus sign-in and background sync.
-It talks to **your own** Supabase project (free tier is enough to start) and,
-for payments, to Paystack or Stripe. Nothing is shared with anyone else.
+The app in `cloud/` runs against **your own** Supabase project (free) and takes payments
+through Paystack or Stripe. Nothing is shared with anyone else. The server side is set up
+by a GitHub workflow — you create two accounts, paste a few secrets, press Run.
 
-You do this once. Budget 30–45 minutes.
+## The short path (about 20 minutes)
+
+### 1. Supabase project (free)
+
+1. https://supabase.com → sign in → **New project**. Name `excerpts`, pick any strong
+   database password, choose the region nearest your users (e.g. *West EU (Ireland)* for
+   Nigeria) → **Create**. Wait a minute for it to come up.
+2. Note the **project ref**: it is the part of the dashboard URL after `/project/`
+   (looks like `abcdefghijklmnopqrst`).
+3. Make an **access token**: click your avatar (bottom-left) → **Account preferences →
+   Access Tokens → Generate new token**, name `github`, copy it (shown once).
+
+### 2. Paystack (payments — works in Nigeria)
+
+1. https://paystack.com → create a business (test mode works immediately; activate later
+   for real money).
+2. **Settings → API Keys & Webhooks** → copy the **Secret key** (`sk_test_…` now, `sk_live_…` later).
+3. In the same page set the **Webhook URL** to
+   `https://<project ref>.supabase.co/functions/v1/payment-webhook`
+4. Optional, for auto-renewal: **Products → Plans → Create plan**, interval *Quarterly*,
+   amount of your choice → copy the **plan code** (`PLN_…`). Without a plan each payment
+   simply buys 3 months.
+
+(Stripe instead: secret key + a webhook endpoint at the same URL with events
+`checkout.session.completed` and `invoice.paid` → its signing secret `whsec_…`.)
+
+### 3. Google sign-in (optional but recommended)
+
+1. https://console.cloud.google.com → New project → **APIs & Services → OAuth consent
+   screen** → External → app name + your email → Save.
+2. **Credentials → Create credentials → OAuth client ID → Web application**, with
+   *Authorized redirect URI* `https://<project ref>.supabase.co/auth/v1/callback`.
+3. Copy the **Client ID** and **Client secret**.
+
+Apple sign-in needs a paid Apple Developer account (Services ID + key); skip it for now
+if you don't have one — the Apple button just says it is not enabled.
+
+### 4. Paste the secrets into GitHub
+
+GitHub → your repo → **Settings → Secrets and variables → Actions → New repository secret**:
+
+| Secret | Value | Needed |
+| --- | --- | --- |
+| `SUPABASE_ACCESS_TOKEN` | the access token from step 1 | yes |
+| `SUPABASE_PROJECT_REF` | the project ref from step 1 | yes |
+| `PAYSTACK_SECRET_KEY` | `sk_test_…` / `sk_live_…` | for payments |
+| `PAYSTACK_PLAN_CODE` | `PLN_…` | optional (auto-renew) |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | from step 3 | for Google sign-in |
+| `APPLE_CLIENT_ID`, `APPLE_CLIENT_SECRET` | Services ID + generated secret | for Apple sign-in |
+| `ACTIVATION_SECRET` | any long random phrase | optional: enables activation codes |
+| `PLAN_AMOUNT_MINOR`, `PLAN_CURRENCY`, `PLAN_MONTHS` | e.g. `500`, `USD`, `3` | optional (defaults: $5 / 3 months) |
+| `EMAIL_CONFIRMATIONS` | `on` | optional: require the email link before first sign-in |
+
+### 5. Press Run — twice
+
+1. **Actions → "Set up cloud (Supabase)" → Run workflow.** It creates the tables, turns on
+   the sign-in methods, deploys the two payment functions and stores their secrets. Its
+   summary page prints the webhook URL and the Google redirect URI for you to check.
+2. **Actions → "Android APK (Cloud)" → Run workflow.** The APK now carries your project's
+   URL and anon key. Download it from **Releases → cloud-latest**.
+
+Run either again any time you change a secret.
+
+### 6. Try it
+
+1. Install the APK, sign in (Google, or email + password).
+2. Use the app with Wi-Fi off — everything saves instantly.
+3. Settings → Account → **See plans** → Get Plus → pay with Paystack's test card
+   `4084 0840 8408 4081` (any future expiry, CVV `408`, OTP `123456`). Within seconds the
+   Account page shows *Plus plan* and the first sync runs (the cloud pill on Home turns green).
+4. Install on a second phone, sign in with the same account: everything appears.
+5. Partners: Home → people icon → *Add a partner*. Both sides need Plus.
 
 ---
 
-## 1. Create the Supabase project (5 min)
+## The manual path (dashboard only, no workflow)
 
-1. Go to https://supabase.com → **Start your project** → sign in with GitHub or email.
-2. **New project** → name it `excerpts`, choose a strong database password (save it), pick the region closest to your users (e.g. *West EU* for Nigeria) → **Create**.
-3. When it finishes, open **Project Settings → API** and copy two values; you will need them in step 5:
-   - **Project URL** (looks like `https://abcdefgh.supabase.co`)
-   - **anon public** key (a long string starting with `eyJ…`)
+1. **SQL Editor → New query**: paste `cloud/supabase/migrations/20261130000001_init.sql`
+   → Run; then `…000002_partners.sql` → Run.
+2. **Authentication → URL Configuration**: Site URL `excerpts-cloud://auth/callback`;
+   Redirect URLs: `excerpts-cloud://auth/callback`, `excerpts-cloud://billing/return`,
+   `excerpts-cloud://partner/join`. **Providers**: Email (optionally switch *Confirm email*
+   off), Google (client id + secret), Apple.
+3. **Edge Functions → Deploy a new function → Via editor**: paste
+   `supabase/functions/create-checkout/index.ts` and `payment-webhook/index.ts`; for the
+   webhook switch *Verify JWT* off. **Edge Functions → Secrets**: `PAYMENT_PROVIDER`,
+   `PAYSTACK_SECRET_KEY` (or the Stripe pair), `SERVICE_ROLE_KEY` (Project Settings → API),
+   `PLAN_MONTHS`, `PLAN_AMOUNT_MINOR`, `PLAN_CURRENCY`.
+4. Activation codes: SQL Editor →
+   `insert into public.app_config (key, value) values ('activation_secret', 'your-secret');`
+   then `node tools/make-activation-code.js` in `cloud/` makes codes the server accepts.
+5. GitHub secrets `EXPO_PUBLIC_SUPABASE_URL` (Project Settings → API → URL) and
+   `EXPO_PUBLIC_SUPABASE_ANON_KEY` (anon key) → run **Android APK (Cloud)**.
 
-## 2. Create the database tables (2 min)
-
-1. In the left menu open **SQL Editor → New query**.
-2. Paste the whole contents of `cloud/supabase/migrations/0001_init.sql` and press **Run**.
-   You should see "Success. No rows returned".
-3. New query again → paste `cloud/supabase/migrations/0002_partners.sql` → **Run**.
-   (Accountability partners, joint lists, and the bigger upload limit for journal videos.)
-
-That creates: `profiles` (who you are, plan status), `sync_rows` (the synced data, one
-row per entry, protected so each user only sees their own), `payments`, the `media`
-storage bucket for photos and voice clips, and the server functions the app calls.
-
-## 3. Turn on the sign-in methods (10 min)
-
-Open **Authentication → URL Configuration**:
-- **Site URL**: `excerpts-cloud://auth/callback`
-- **Redirect URLs** → add: `excerpts-cloud://auth/callback` and `excerpts-cloud://billing/return`
-
-Then **Authentication → Providers**:
-
-**Email** — already on. Recommended: open **Email** and switch **Confirm email** *off*,
-so people can sign up and start immediately (with it on, they must tap the link in the
-confirmation email first — that works too, the link opens the app).
-
-**Google**
-1. Go to https://console.cloud.google.com → create a project (any name) → **APIs & Services → OAuth consent screen** → External → fill the app name and your email → Save.
-2. **Credentials → Create credentials → OAuth client ID → Web application**.
-   - Authorized redirect URI: `https://<your-project>.supabase.co/auth/v1/callback`
-   (copy it from the Supabase Google provider page — it shows the exact value).
-3. Copy the **Client ID** and **Client secret** into Supabase → Providers → **Google** → enable → Save.
-
-**Apple** (optional — needs a paid Apple Developer account)
-1. In https://developer.apple.com create an **App ID** and a **Services ID**; enable *Sign in with Apple*
-   on the Services ID with the return URL `https://<your-project>.supabase.co/auth/v1/callback`.
-2. Create a **Key** with Sign in with Apple enabled and download it.
-3. In Supabase → Providers → **Apple**: enter the Services ID as *Client ID*, and generate the
-   *Secret Key* from the downloaded key as the Supabase page explains → Save.
-If you skip Apple, the "Continue with Apple" button shows an error saying it is not enabled.
-
-## 4. Payments (10 min)
-
-Pick one provider. The plan is **$5 every 3 months** by default (change `PLAN_AMOUNT_MINOR`,
-`PLAN_CURRENCY`, `PLAN_MONTHS` below to change it).
-
-### Paystack (Nigeria, Ghana, Kenya, South Africa)
-1. Create a business at https://paystack.com, finish the activation if you want live payments
-   (test mode works straight away).
-2. **Settings → API Keys & Webhooks**: copy the **Secret key** (`sk_test_…` now, `sk_live_…` later).
-3. Set the **Webhook URL** to `https://<your-project>.supabase.co/functions/v1/payment-webhook`.
-4. Optional, for auto-renewal: **Products → Plans → Create plan**, interval *Quarterly*, amount 5 USD
-   (or the NGN equivalent). Copy the **plan code** (`PLN_…`). Without a plan, each payment buys 3 months.
-   Paystack charges in NGN unless USD is enabled on your account — set `PLAN_CURRENCY` accordingly.
-
-### Stripe
-1. https://dashboard.stripe.com → **Developers → API keys** → copy the **Secret key**.
-2. **Developers → Webhooks → Add endpoint** → URL `https://<your-project>.supabase.co/functions/v1/payment-webhook`,
-   events `checkout.session.completed` and `invoice.paid` → copy the **Signing secret** (`whsec_…`).
-3. Optional, for auto-renewal: create a Product with a recurring price *every 3 months* → copy the **price id**.
-
-### Deploy the two server functions
-Install the Supabase CLI once (`npm install -g supabase`), then in the `cloud/` folder:
-
-```bash
-supabase login
-supabase link --project-ref <your-project-ref>      # the part before .supabase.co
-supabase functions deploy create-checkout
-supabase functions deploy payment-webhook --no-verify-jwt
-
-# the secrets the functions read (use the ones for your provider)
-supabase secrets set PAYMENT_PROVIDER=paystack PLAN_MONTHS=3 PLAN_AMOUNT_MINOR=500 PLAN_CURRENCY=USD
-supabase secrets set PAYSTACK_SECRET_KEY=sk_test_xxx            # PAYSTACK_PLAN_CODE=PLN_xxx (optional)
-# or: supabase secrets set PAYMENT_PROVIDER=stripe STRIPE_SECRET_KEY=sk_test_xxx STRIPE_WEBHOOK_SECRET=whsec_xxx   # STRIPE_PRICE_ID=price_xxx (optional)
-supabase secrets set SERVICE_ROLE_KEY=<Project Settings → API → service_role key>
-```
-
-(No CLI? In the dashboard, **Edge Functions → Deploy a new function → Via editor** lets you paste
-each `index.ts`; secrets live under **Edge Functions → Secrets**. For `payment-webhook`, switch
-"Verify JWT" off in its settings.)
-
-### Activation codes (optional, keeps working like the offline edition)
-Run in the SQL editor, with your own secret (the same one as `src/config/premium.json` if you
-already sell codes):
-
-```sql
-insert into public.app_config (key, value) values ('activation_secret', 'your-long-secret')
-on conflict (key) do update set value = excluded.value;
-```
-
-Then `node tools/make-activation-code.js` in `cloud/` makes codes that the server accepts.
-
-## 5. Build the app with your project's keys (3 min)
-
-The APK is built by GitHub Actions. Add two repository secrets
-(**GitHub → your repo → Settings → Secrets and variables → Actions → New repository secret**):
-
-| Name | Value |
-| --- | --- |
-| `EXPO_PUBLIC_SUPABASE_URL` | the Project URL from step 1 |
-| `EXPO_PUBLIC_SUPABASE_ANON_KEY` | the anon public key from step 1 |
-
-Then open **Actions → "Android APK (Cloud)" → Run workflow**. The APK appears under
-**Releases → cloud-latest** as `excerpts-cloud-release.apk`.
-
-Without these secrets the build still succeeds, but the app runs in offline-only mode and the
-sign-in screen says the cloud is not configured.
-
-## 6. Try it
-
-1. Install the APK, sign in (Google, Apple or an email + password).
-2. Use the app with Wi-Fi off — everything saves instantly.
-3. Settings → Account → **See plans** → Get Plus → pay (test cards: Paystack `4084 0840 8408 4081`,
-   Stripe `4242 4242 4242 4242`). Within seconds the Account page shows *Plus plan* and the
-   first sync runs (the cloud pill on Home turns green).
-4. Install on a second phone, sign in with the same account: everything appears, including
-   photos and voice clips.
+---
 
 ## Accountability partners (Plus)
 
@@ -139,7 +107,7 @@ person sees it in their own Partners screen — or as a code / QR to scan. Each 
 separately what the other may see: **1** progress percentage only, **2** the shared task list,
 **3** the list with tick-off, **4** all that plus a **joint list** whose tasks appear in both
 to-do lists. Only tasks ticked "Share with partner" are ever visible. Everything goes through
-the `partner_*` and `joint_*` functions in `0002_partners.sql`; Row Level Security keeps a
+the `partner_*` and `joint_*` functions in the second migration; Row Level Security keeps a
 pair's rows to its two members.
 
 ## Journal videos
@@ -147,7 +115,7 @@ pair's rows to its two members.
 A video is saved to the entry immediately, held on the phone, and uploaded by the background
 sync (Plus). Once it is in the cloud the local copy is removed (Settings → *Keep journal videos
 on this phone* keeps it) and the tile streams it from the private bucket. The bucket limit is
-raised to 250 MB per file by `0002_partners.sql`; clips recorded in the app are capped at 3 minutes.
+250 MB per file; clips recorded in the app are capped at 3 minutes.
 
 ## What the server stores
 
@@ -155,7 +123,7 @@ raised to 250 MB per file by `0002_partners.sql`; clips recorded in the app are 
 - `sync_rows`: every synced entry as JSON (tasks, time logs, notes, journal entries, gratitude,
   budgets, expenses, folders, the daily quote, and the user's preferences). Each row has the
   client's `updated_at` (the newest wins) and a server timestamp used as the sync cursor.
-- `media` bucket: photos and voice clips under `<user id>/…`, readable only by that user.
+- `media` bucket: photos, voice clips and videos under `<user id>/…`, readable only by that user.
 - `payments`: one row per confirmed payment (used to make webhooks idempotent).
 - `partner_pairs`, `partner_links`, `partner_invites`: who is partnered with whom and at what level.
 - `joint_rows`: the joint-list tasks of each pair.
@@ -165,5 +133,6 @@ rows. The service role key never leaves the server functions.
 
 ## Changing the price
 
-`PLAN_AMOUNT_MINOR` is in the smallest unit (500 = $5.00; for NGN use kobo, e.g. 800000 = ₦8,000).
+`PLAN_AMOUNT_MINOR` is in the smallest unit (500 = $5.00; for NGN use kobo, e.g. 800000 = ₦8,000;
+Paystack charges in NGN unless USD is enabled on your account — set `PLAN_CURRENCY` to match).
 Also update `priceLabel` in `cloud/src/config/premium.json` so the app shows the same price.

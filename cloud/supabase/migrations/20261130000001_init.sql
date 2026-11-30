@@ -1,5 +1,5 @@
 -- Excerpts Cloud — database schema.
--- Run this once in the Supabase SQL editor (Dashboard → SQL → New query → paste → Run),
+-- Applied by the "Set up cloud (Supabase)" GitHub workflow; or run it once in the SQL editor,
 -- or with `supabase db push` if you use the CLI.
 
 create extension if not exists pgcrypto;

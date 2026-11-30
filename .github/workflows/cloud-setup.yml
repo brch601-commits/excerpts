@@ -1,0 +1,134 @@
+name: Set up cloud (Supabase)
+
+# One-click server setup for Excerpts Cloud. Run it from the Actions tab after
+# adding the repository secrets listed in cloud/supabase/SETUP.md. Safe to run
+# again whenever you change a secret — every step is idempotent.
+#
+# Required secrets:   SUPABASE_ACCESS_TOKEN, SUPABASE_PROJECT_REF
+# Payments:           PAYSTACK_SECRET_KEY  (or STRIPE_SECRET_KEY + STRIPE_WEBHOOK_SECRET)
+# Optional:           GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, APPLE_CLIENT_ID, APPLE_CLIENT_SECRET,
+#                     PAYSTACK_PLAN_CODE, STRIPE_PRICE_ID, ACTIVATION_SECRET,
+#                     PLAN_AMOUNT_MINOR, PLAN_CURRENCY, PLAN_MONTHS, EMAIL_CONFIRMATIONS ("on" to require)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  setup:
+    name: Database, auth, functions, secrets
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Check the two required secrets
+        run: |
+          if [ -z "$SUPABASE_ACCESS_TOKEN" ] || [ -z "$REF" ]; then
+            echo "::error::Add the repository secrets SUPABASE_ACCESS_TOKEN and SUPABASE_PROJECT_REF first (see cloud/supabase/SETUP.md)."; exit 1; fi
+          code=$(curl -s -o /tmp/project.json -w '%{http_code}' -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" "https://api.supabase.com/v1/projects/$REF")
+          if [ "$code" != "200" ]; then echo "::error::Could not reach project $REF with this access token (HTTP $code)."; cat /tmp/project.json; exit 1; fi
+          echo "Project: $(jq -r '.name' /tmp/project.json) · region $(jq -r '.region' /tmp/project.json)"
+
+      - name: Apply the database migrations
+        run: |
+          for f in cloud/supabase/migrations/*.sql; do
+            echo "Running $f"
+            jq -Rs '{query: .}' "$f" > /tmp/q.json
+            code=$(curl -s -o /tmp/out.json -w '%{http_code}' -X POST \
+              -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "Content-Type: application/json" \
+              --data @/tmp/q.json "https://api.supabase.com/v1/projects/$REF/database/query")
+            if [ "$code" -ge 300 ]; then echo "::error::$f failed (HTTP $code)"; cat /tmp/out.json; exit 1; fi
+          done
+          echo "Migrations applied."
+
+      - name: Activation-code secret (optional)
+        if: ${{ secrets.ACTIVATION_SECRET != '' }}
+        env:
+          ACTIVATION_SECRET: ${{ secrets.ACTIVATION_SECRET }}
+        run: |
+          jq -n --arg s "$ACTIVATION_SECRET" '{query: ("insert into public.app_config (key, value) values ('activation_secret', " + ($s | @json | gsub("\""; "'")) + ") on conflict (key) do update set value = excluded.value;")}' > /tmp/q.json
+          curl -sf -X POST -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "Content-Type: application/json" --data @/tmp/q.json "https://api.supabase.com/v1/projects/$REF/database/query" > /dev/null
+          echo "Activation secret stored."
+
+      - name: Auth settings (redirects, email, Google, Apple)
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          APPLE_CLIENT_ID: ${{ secrets.APPLE_CLIENT_ID }}
+          APPLE_CLIENT_SECRET: ${{ secrets.APPLE_CLIENT_SECRET }}
+          EMAIL_CONFIRMATIONS: ${{ secrets.EMAIL_CONFIRMATIONS }}
+        run: |
+          body=$(jq -n \
+            --arg site "excerpts-cloud://auth/callback" \
+            --arg allow "excerpts-cloud://auth/callback,excerpts-cloud://billing/return,excerpts-cloud://partner/join" \
+            --argjson autoconfirm "$([ "$EMAIL_CONFIRMATIONS" = "on" ] && echo false || echo true)" \
+            --arg gid "$GOOGLE_CLIENT_ID" --arg gsec "$GOOGLE_CLIENT_SECRET" \
+            --arg aid "$APPLE_CLIENT_ID" --arg asec "$APPLE_CLIENT_SECRET" \
+            '{site_url: $site, uri_allow_list: $allow, mailer_autoconfirm: $autoconfirm}
+             + (if $gid != "" then {external_google_enabled: true, external_google_client_id: $gid, external_google_secret: $gsec} else {} end)
+             + (if $aid != "" then {external_apple_enabled: true, external_apple_client_id: $aid, external_apple_secret: $asec} else {} end)')
+          code=$(curl -s -o /tmp/auth.json -w '%{http_code}' -X PATCH -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "Content-Type: application/json" \
+            --data "$body" "https://api.supabase.com/v1/projects/$REF/config/auth")
+          if [ "$code" -ge 300 ]; then echo "::error::Auth config failed (HTTP $code)"; cat /tmp/auth.json; exit 1; fi
+          echo "Auth configured: email$( [ -n "$GOOGLE_CLIENT_ID" ] && echo ', Google')$( [ -n "$APPLE_CLIENT_ID" ] && echo ', Apple')."
+
+      - name: Set up Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Deploy the server functions
+        working-directory: cloud
+        run: |
+          supabase functions deploy create-checkout --project-ref "$REF"
+          supabase functions deploy payment-webhook --project-ref "$REF" --no-verify-jwt
+
+      - name: Function secrets (payments)
+        env:
+          PAYSTACK_SECRET_KEY: ${{ secrets.PAYSTACK_SECRET_KEY }}
+          PAYSTACK_PLAN_CODE: ${{ secrets.PAYSTACK_PLAN_CODE }}
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
+          STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
+          STRIPE_PRICE_ID: ${{ secrets.STRIPE_PRICE_ID }}
+          PLAN_AMOUNT_MINOR: ${{ secrets.PLAN_AMOUNT_MINOR }}
+          PLAN_CURRENCY: ${{ secrets.PLAN_CURRENCY }}
+          PLAN_MONTHS: ${{ secrets.PLAN_MONTHS }}
+        working-directory: cloud
+        run: |
+          service_role=$(curl -sf -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" "https://api.supabase.com/v1/projects/$REF/api-keys?reveal=true" | jq -r '.[] | select(.name == "service_role") | .api_key')
+          if [ -z "$service_role" ] || [ "$service_role" = "null" ]; then echo "::error::Could not read the service_role key from the Management API."; exit 1; fi
+          echo "::add-mask::$service_role"
+          : > /tmp/secrets.env
+          echo "SERVICE_ROLE_KEY=$service_role" >> /tmp/secrets.env
+          echo "PLAN_MONTHS=${PLAN_MONTHS:-3}" >> /tmp/secrets.env
+          echo "PLAN_AMOUNT_MINOR=${PLAN_AMOUNT_MINOR:-500}" >> /tmp/secrets.env
+          echo "PLAN_CURRENCY=${PLAN_CURRENCY:-USD}" >> /tmp/secrets.env
+          if [ -n "$PAYSTACK_SECRET_KEY" ]; then
+            echo "PAYMENT_PROVIDER=paystack" >> /tmp/secrets.env
+            echo "PAYSTACK_SECRET_KEY=$PAYSTACK_SECRET_KEY" >> /tmp/secrets.env
+            [ -n "$PAYSTACK_PLAN_CODE" ] && echo "PAYSTACK_PLAN_CODE=$PAYSTACK_PLAN_CODE" >> /tmp/secrets.env
+          elif [ -n "$STRIPE_SECRET_KEY" ]; then
+            echo "PAYMENT_PROVIDER=stripe" >> /tmp/secrets.env
+            echo "STRIPE_SECRET_KEY=$STRIPE_SECRET_KEY" >> /tmp/secrets.env
+            echo "STRIPE_WEBHOOK_SECRET=$STRIPE_WEBHOOK_SECRET" >> /tmp/secrets.env
+            [ -n "$STRIPE_PRICE_ID" ] && echo "STRIPE_PRICE_ID=$STRIPE_PRICE_ID" >> /tmp/secrets.env
+          else
+            echo "::warning::No PAYSTACK_SECRET_KEY or STRIPE_SECRET_KEY secret: the Get Plus button will say checkout is not configured (activation codes still work)."
+          fi
+          supabase secrets set --project-ref "$REF" --env-file /tmp/secrets.env
+          rm -f /tmp/secrets.env
+
+      - name: What to do next
+        run: |
+          echo "## Excerpts Cloud server is ready" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Webhook URL for Paystack / Stripe: \`https://$REF.supabase.co/functions/v1/payment-webhook\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Google OAuth redirect URI (if you use Google sign-in): \`https://$REF.supabase.co/auth/v1/callback\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Now run the **Android APK (Cloud)** workflow: it reads the project URL and anon key from the same secrets." >> "$GITHUB_STEP_SUMMARY"
