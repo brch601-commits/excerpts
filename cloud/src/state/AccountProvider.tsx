@@ -6,7 +6,7 @@ import { AppState } from 'react-native';
 import { loadSettings, saveSettings } from '@/db/repositories/settings';
 import { fetchProfile, getSession, providerOf, signOut as signOutOnServer, deleteAccountOnServer, type CloudProfile } from '@/services/account';
 import { recordError } from '@/services/crashLog';
-import { scheduleTaskReminder } from '@/services/notifications';
+import { cancelNotification, scheduleEndOfDayPrompt, scheduleMorningPrompt, scheduleTaskReminder } from '@/services/notifications';
 import { isPremiumActive } from '@/services/premium';
 import { getSupabase, isCloudConfigured } from '@/services/supabase';
 import { registerBackgroundSync, unregisterBackgroundSync } from '@/sync/background';
@@ -209,11 +209,19 @@ export function AccountProvider({ children }: { children: React.ReactNode }) {
 
   /* ------------------------------------------------------------ sync */
   useEffect(() => controller.subscribe(setSync), [controller]);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
   useEffect(
     () =>
       controller.onApplied(() => {
         bumpData();
-        reloadSettings().catch(() => undefined);
+        (async () => {
+          const before = settingsRef.current;
+          await reloadSettings();
+          const after = await loadSettings(db);
+          await rescheduleFromSyncedSettings(db, before, after);
+          await reloadSettings();
+        })().catch(() => undefined);
         refreshLocalProfile().catch(() => undefined);
         repairReminders(db).catch(() => undefined);
       }),
@@ -298,6 +306,26 @@ export function useAccount(): AccountContextValue {
 const syncHooks = {
   scheduleReminder: (task: { id: number; title: string; reminder_at: string }) => scheduleTaskReminder(task),
 };
+
+/**
+ * Prompt times are synced preferences; the notifications behind them are
+ * per device. When a synced time changes, move this device's alarm — writing
+ * only the device-only id columns, so nothing echoes back to the cloud.
+ */
+async function rescheduleFromSyncedSettings(db: ReturnType<typeof useSQLiteContext>, before: AppSettingsLike, after: AppSettingsLike): Promise<void> {
+  if (before.end_of_day_time !== after.end_of_day_time) {
+    const id = await scheduleEndOfDayPrompt(after.end_of_day_time, after.end_of_day_notification_id);
+    await saveSettings(db, { end_of_day_notification_id: id ?? '' });
+  }
+  if (before.morning_time !== after.morning_time || before.morning_enabled !== after.morning_enabled) {
+    let id: string | null = null;
+    if (after.morning_enabled) id = await scheduleMorningPrompt(after.morning_time, after.morning_notification_id);
+    else await cancelNotification(after.morning_notification_id);
+    await saveSettings(db, { morning_notification_id: id ?? '' });
+  }
+}
+
+type AppSettingsLike = { end_of_day_time: string; end_of_day_notification_id: string; morning_time: string; morning_enabled: boolean; morning_notification_id: string };
 
 /** Tasks that arrived in a background sync have no local alarm yet; schedule them. */
 async function repairReminders(db: ReturnType<typeof useSQLiteContext>): Promise<void> {
