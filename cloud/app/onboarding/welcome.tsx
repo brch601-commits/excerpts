@@ -12,11 +12,12 @@ import { useTheme } from '@/theme/ThemeProvider';
 const hero = require('../../assets/images/excerpts-welcome-hero.png');
 
 const FEATURES: { icon: string; text: string }[] = [
-  { icon: 'check-square', text: 'Daily tasks with one-tap countdowns and red overtime tracking' },
-  { icon: 'edit-3', text: 'Rich notes and a journal with voice clips and photos' },
+  { icon: 'check-square', text: 'Daily tasks with planned times, one-tap countdowns and red overtime tracking' },
+  { icon: 'users', text: 'An accountability partner who sees your progress, and a helpmate who can tick things off and share a joint list' },
+  { icon: 'edit-3', text: 'Rich notes and a journal with voice clips, photos and video' },
   { icon: 'credit-card', text: 'A budget for every day, with each expense logged' },
   { icon: 'zap', text: '370 discipline quotes, a new one every morning' },
-  { icon: 'star', text: 'Three gratitudes each evening and a verdict on your day' },
+  { icon: 'star', text: 'Three gratitudes each evening, a verdict on your day, and My Gratitude Fortress each month' },
   { icon: 'cloud', text: 'Works offline; syncs across your devices with Plus' },
 ];
 
@@ -38,7 +39,7 @@ export default function WelcomeScreen() {
         <View style={{ gap: 6 }}>
           <Txt variant="display">Your day, kept.</Txt>
           <Txt variant="body" tone="secondary">
-            Plan tasks, time them, write, record, budget and reflect. Everything is saved on this phone the moment you write it — and mirrored to your cloud in the background on the Plus plan.
+            Plan the day, keep your word to yourself, and have someone in your corner. Time each task, write and record, keep the budget, and end every day knowing how it really went.
           </Txt>
         </View>
         <View style={{ gap: 10 }}>
@@ -58,7 +59,7 @@ export default function WelcomeScreen() {
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, justifyContent: 'center' }}>
           <Feather name="cloud" size={13} color={theme.colors.textTertiary} />
           <Txt variant="caption" tone="tertiary">
-            offline-first · optional fingerprint lock · private storage
+            offline-first · fingerprint, face or password lock · private storage
           </Txt>
         </View>
         <Button label="Get Started" iconRight="arrow-right" size="lg" fullWidth onPress={() => router.push('/onboarding/setup')} />

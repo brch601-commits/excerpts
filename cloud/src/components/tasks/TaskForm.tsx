@@ -10,11 +10,12 @@ import { Txt } from '@/components/ui/Typography';
 import { SharingPicker } from '@/components/tasks/SharingPicker';
 import { createTask, updateTask } from '@/db/repositories/tasks';
 import { ensureNotificationPermission } from '@/services/notifications';
+import { addMinutesToTime, nextQuarterHour } from '@/services/timeline';
 import { syncTaskReminder } from '@/services/timers';
 import { useAccount } from '@/state/AccountProvider';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { DateKey, Task, TaskSharing } from '@/types';
-import { combineDateAndTime, formatDayLabel, toTimeString } from '@/utils/dates';
+import { combineDateAndTime, format12h, formatDayLabel, toTimeString } from '@/utils/dates';
 
 interface TaskFormProps {
   visible: boolean;
@@ -39,6 +40,8 @@ export function TaskForm({ visible, onClose, onSaved, date, task, initialTitle, 
   const [allocated, setAllocated] = useState(30 * 60);
   const [reminderOn, setReminderOn] = useState(false);
   const [reminderTime, setReminderTime] = useState('09:00');
+  const [plannedOn, setPlannedOn] = useState(false);
+  const [plannedStart, setPlannedStart] = useState('09:00');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -58,12 +61,16 @@ export function TaskForm({ visible, onClose, onSaved, date, task, initialTitle, 
         setReminderOn(false);
         setReminderTime('09:00');
       }
+      setPlannedOn(!!task.planned_start);
+      setPlannedStart(task.planned_start || nextQuarterHour());
     } else {
       setTitle(initialTitle ?? '');
       setNotes('');
       setAllocated(30 * 60);
       setReminderOn(false);
       setReminderTime('09:00');
+      setPlannedOn(false);
+      setPlannedStart(nextQuarterHour());
       setSharing(jointPairId ? 'joint' : 'private');
       setPairId(jointPairId ?? null);
     }
@@ -85,6 +92,7 @@ export function TaskForm({ visible, onClose, onSaved, date, task, initialTitle, 
       }
       const share = isPremium && sharing !== 'private';
       const joint = isPremium && sharing === 'joint' && pairId ? pairId : null;
+      const planned = plannedOn ? plannedStart : null;
       let saved: Task | null;
       if (task) {
         await updateTask(db, task.id, {
@@ -94,11 +102,12 @@ export function TaskForm({ visible, onClose, onSaved, date, task, initialTitle, 
           reminder_at: reminderAt,
           shared_with_partner: share,
           joint_pair_id: joint,
+          planned_start: planned,
         });
         await syncTaskReminder(db, task.id);
-        saved = { ...task, title: trimmed, notes, allocated_seconds: allocated, reminder_at: reminderAt, shared_with_partner: share ? 1 : 0, joint_pair_id: joint };
+        saved = { ...task, title: trimmed, notes, allocated_seconds: allocated, reminder_at: reminderAt, shared_with_partner: share ? 1 : 0, joint_pair_id: joint, planned_start: planned };
       } else {
-        saved = await createTask(db, { date, title: trimmed, notes, allocated_seconds: allocated, reminder_at: reminderAt, shared_with_partner: share, joint_pair_id: joint });
+        saved = await createTask(db, { date, title: trimmed, notes, allocated_seconds: allocated, reminder_at: reminderAt, shared_with_partner: share, joint_pair_id: joint, planned_start: planned });
         await syncTaskReminder(db, saved.id);
       }
       onSaved(saved);
@@ -136,6 +145,29 @@ export function TaskForm({ visible, onClose, onSaved, date, task, initialTitle, 
             : 'Tap the badge to start the countdown. It turns red and tracks excess time when it hits zero.'}
         </Txt>
       </View>
+      <View
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          backgroundColor: theme.colors.surface,
+          borderRadius: theme.radius.cardSm,
+          padding: 14,
+          borderWidth: 1,
+          borderColor: theme.colors.border,
+        }}
+      >
+        <View style={{ flex: 1, paddingRight: 10 }}>
+          <Txt variant="bodyStrong">Planned start time</Txt>
+          <Txt variant="caption" tone="tertiary">
+            {plannedOn
+              ? `Slot: ${format12h(plannedStart)}${allocated > 0 ? ` – ${format12h(addMinutesToTime(plannedStart, allocated / 60))}` : ''} · compared with your actual start in the day summary`
+              : 'When you set out to do it; the summary shows it next to the actual time'}
+          </Txt>
+        </View>
+        <Switch value={plannedOn} onValueChange={setPlannedOn} trackColor={{ true: theme.colors.accent, false: theme.colors.border }} thumbColor="#FFFFFF" />
+      </View>
+      {plannedOn ? <ClockPicker value={plannedStart} onChange={setPlannedStart} caption={(t) => `You plan to start at ${t}`} /> : null}
       <View
         style={{
           flexDirection: 'row',

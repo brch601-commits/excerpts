@@ -34,7 +34,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: IS_DEV ? 'Excerpts Cloud (Dev)' : 'Excerpts Cloud',
   slug: 'excerpts-cloud',
-  version: '1.1.1',
+  version: '1.2.0',
   orientation: 'portrait',
   icon: './assets/images/icon.png',
   scheme: 'excerpts-cloud',
@@ -45,7 +45,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     enabled: false,
     checkAutomatically: 'NEVER',
   },
-  runtimeVersion: '1.1.1',
+  runtimeVersion: '1.2.0',
   extra: {
     supabaseUrl: process.env.EXPO_PUBLIC_SUPABASE_URL ?? '',
     supabaseAnonKey: process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? '',
@@ -66,7 +66,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   android: {
     package: IS_DEV ? 'com.excerpts.cloud.dev' : 'com.excerpts.cloud',
-    versionCode: 3,
+    versionCode: 4,
     adaptiveIcon: {
       foregroundImage: './assets/images/adaptive-icon.png',
       monochromeImage: './assets/images/adaptive-icon-mono.png',

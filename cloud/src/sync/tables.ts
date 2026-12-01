@@ -110,6 +110,7 @@ export const SYNC_TABLES: SyncTable[] = [
       'shared_with_partner',
       'joint_pair_id',
       'completed_by',
+      'planned_start',
     ],
     scopeExpr: (a) => `CASE WHEN ${a}.joint_pair_id IS NULL OR ${a}.joint_pair_id = '' THEN 'user' ELSE 'joint' END`,
   },

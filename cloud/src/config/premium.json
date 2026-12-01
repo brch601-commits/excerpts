@@ -1,6 +1,6 @@
 {
-  "priceLabel": "$5 per 3 months",
-  "months": 3,
+  "priceLabel": "$5 per month",
+  "months": 1,
   "paymentUrl": "",
   "supportEmail": "",
   "licenseSecret": "excerpts-license-2026-CHANGE-ME"

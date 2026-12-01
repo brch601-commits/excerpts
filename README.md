@@ -16,7 +16,7 @@ folder on the phone.
 | Package | `com.excerpts.app` | `com.excerpts.cloud` (installs alongside) |
 | Network | **No INTERNET permission** — physically cannot go online | Online when available; everything still works offline |
 | Account | None | Google / Apple / email sign-in |
-| Where data lives | This phone only | This phone, mirrored to your own cloud project in the background (Plus plan, $5 / 3 months) |
+| Where data lives | This phone only | This phone, mirrored to your own cloud project in the background (Plus plan, $5 / month) |
 | Backup | Zip by email, activation codes | Cloud sync + restore on a new phone, plus the zip |
 | Lock | Fingerprint, always on | Fingerprint, optional |
 | APK | `releases/download/latest/excerpts-release.apk` | `releases/download/cloud-latest/excerpts-cloud-release.apk` |
@@ -248,7 +248,7 @@ is up). Completing a task — from the banner or the checkbox — opens the
 
 **Cloud backup (paid plan).** `app/upgrade.tsx`. The plan is unlocked with an
 activation code (`npm run make-code`, see BUILD-APK.md) and is priced in
-`src/config/premium.json` ($5 per 3 months by default). "Back up now" zips the
+`src/config/premium.json` ($5 per month by default). "Back up now" zips the
 whole database plus every recording and photo (`src/services/backup.ts`,
 `fflate`) and hands the file to the phone's mail app addressed to the user's
 Gmail — Excerpts still never opens a network connection. "Restore from a

@@ -9,7 +9,7 @@ import { hapticSuccess } from '@/services/haptics';
 import { computeTimerSnapshot } from '@/services/timers';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { Task } from '@/types';
-import { formatClock } from '@/utils/dates';
+import { format12h, formatClock } from '@/utils/dates';
 import { formatAllocation, formatDuration } from '@/utils/format';
 
 interface TaskRowProps {
@@ -30,9 +30,11 @@ export function TaskRow({ task, now, onToggleComplete, onToggleTimer, onComplete
   const showActions = !done && snap.started;
 
   const meta: string[] = [];
+  if (task.planned_start) meta.push(`At ${format12h(task.planned_start)}`);
   if (task.allocated_seconds > 0) meta.push(`Allocated ${formatAllocation(task.allocated_seconds)}`);
   else meta.push('Stopwatch');
   if (task.reminder_at) meta.push(`Alarm ${formatClock(task.reminder_at)}`);
+  if (done && task.completed_at) meta.push(`Done ${formatClock(task.completed_at)}`);
   if (done && task.overtime_seconds > 0) meta.push(`Over by ${formatDuration(task.overtime_seconds)}`);
   if (task.joint_pair_id) meta.push('Joint');
   else if (task.shared_with_partner) meta.push('Shared');

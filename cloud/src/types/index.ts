@@ -46,6 +46,7 @@ export interface Task {
   shared_with_partner: number; // 0 | 1: partners with level ≥ 1 may see this task (per their level)
   joint_pair_id: string | null; // set → the task lives in the joint list of that partnership
   completed_by: string | null; // email/name of the partner who ticked it, if not you
+  planned_start: string | null; // 'HH:MM' — when you set out to do it (with allocated_seconds: the planned slot)
 }
 
 export type TaskSharing = 'private' | 'shared' | 'joint';
@@ -202,6 +203,8 @@ export interface AppSettings {
   premium_checked_at: string; // ISO datetime of the last plan refresh from the server
   keep_videos_local: boolean; // keep a copy of journal videos on this phone after upload
   partner_nudges: boolean; // notify when a partner ticks one of your tasks
+  lock_password_set: boolean; // an app password is stored in the secure store (device-only)
+  plan_prompt_done: boolean; // the Free / Plus choice was shown after setup (device-only)
 }
 
 export interface DayStats {

@@ -6,7 +6,7 @@
 //
 // Secrets (Dashboard → Edge Functions → Secrets, or `supabase secrets set`):
 //   PAYMENT_PROVIDER=paystack|stripe
-//   PLAN_MONTHS=3                   months granted per payment (default 3)
+//   PLAN_MONTHS=1                   months granted per payment (default 1 — monthly)
 //   PLAN_AMOUNT_MINOR=500           price in the smallest unit (500 = $5.00 / ₦5.00)
 //   PLAN_CURRENCY=USD               Paystack: NGN or USD (USD only if enabled on your account)
 //   PAYSTACK_SECRET_KEY=sk_...
@@ -39,7 +39,7 @@ Deno.serve(async (req) => {
 
     const body = (await req.json().catch(() => ({}))) as { provider?: string; return_url?: string };
     const provider = (body.provider ?? Deno.env.get('PAYMENT_PROVIDER') ?? 'paystack').toLowerCase();
-    const months = Number(Deno.env.get('PLAN_MONTHS') ?? '3');
+    const months = Number(Deno.env.get('PLAN_MONTHS') ?? '1');
     const amountMinor = Number(Deno.env.get('PLAN_AMOUNT_MINOR') ?? '500');
     const currency = (Deno.env.get('PLAN_CURRENCY') ?? 'USD').toUpperCase();
     const returnUrl = body.return_url ?? 'excerpts-cloud://billing/return';
@@ -58,6 +58,8 @@ Deno.serve(async (req) => {
           currency,
           reference,
           callback_url: returnUrl,
+          // Cards plus Apple Pay (Paystack has no Google Pay); bank / mobile money for Nigeria.
+          channels: ['card', 'apple_pay', 'bank', 'bank_transfer', 'ussd', 'mobile_money'],
           ...(plan ? { plan } : {}),
           metadata: { user_id: user.id, months, product: 'excerpts-plus', cancel_action: returnUrl },
         }),
@@ -78,6 +80,9 @@ Deno.serve(async (req) => {
       if (user.email) form.set('customer_email', user.email);
       form.set('metadata[user_id]', user.id);
       form.set('metadata[months]', String(months));
+      // Stripe Checkout shows Apple Pay / Google Pay automatically on devices
+      // and browsers that have a wallet set up (no extra configuration).
+      form.set('payment_method_types[0]', 'card');
       if (priceId) {
         form.set('mode', 'subscription');
         form.set('line_items[0][price]', priceId);
@@ -88,7 +93,7 @@ Deno.serve(async (req) => {
         form.set('mode', 'payment');
         form.set('line_items[0][price_data][currency]', currency.toLowerCase());
         form.set('line_items[0][price_data][unit_amount]', String(amountMinor));
-        form.set('line_items[0][price_data][product_data][name]', `Excerpts Plus — ${months} months`);
+        form.set('line_items[0][price_data][product_data][name]', months === 1 ? 'Excerpts Plus — 1 month' : `Excerpts Plus — ${months} months`);
         form.set('line_items[0][quantity]', '1');
       }
       const res = await fetch('https://api.stripe.com/v1/checkout/sessions', {

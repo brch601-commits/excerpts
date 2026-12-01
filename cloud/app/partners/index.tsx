@@ -69,9 +69,9 @@ export default function PartnersScreen() {
               <Feather name="users" size={20} color={theme.colors.accentStrong} />
             </View>
             <View style={{ flex: 1, gap: 4 }}>
-              <Txt variant="bodyStrong">Accountability partners are part of Plus</Txt>
+              <Txt variant="bodyStrong">Partners and helpmates are part of Plus</Txt>
               <Txt variant="label" tone="secondary">
-                Add a partner by email or QR code. Choose what they see: your daily progress, your task list, the list with tick-off, or a joint list that lands in both your to-do lists.
+                Add someone by email or QR code. As an accountability partner they see your daily progress or your task list; as a helpmate they can tick things off for you and share a joint list that lands in both your to-do lists.
               </Txt>
             </View>
           </View>
@@ -79,7 +79,7 @@ export default function PartnersScreen() {
         </Card>
       ) : null}
 
-      {isPremium ? <Button label="Add a partner" icon="user-plus" size="lg" fullWidth onPress={() => router.push('/partners/invite')} /> : null}
+      {isPremium ? <Button label="Add a partner or helpmate" icon="user-plus" size="lg" fullWidth onPress={() => router.push('/partners/invite')} /> : null}
 
       {error ? (
         <Card variant="outline">

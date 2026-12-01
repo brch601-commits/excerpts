@@ -23,9 +23,12 @@ by a GitHub workflow — you create two accounts, paste a few secrets, press Run
 2. **Settings → API Keys & Webhooks** → copy the **Secret key** (`sk_test_…` now, `sk_live_…` later).
 3. In the same page set the **Webhook URL** to
    `https://<project ref>.supabase.co/functions/v1/payment-webhook`
-4. Optional, for auto-renewal: **Products → Plans → Create plan**, interval *Quarterly*,
+4. Optional, for auto-renewal: **Products → Plans → Create plan**, interval *Monthly*,
    amount of your choice → copy the **plan code** (`PLN_…`). Without a plan each payment
-   simply buys 3 months.
+   simply buys one month.
+5. Wallets: Paystack offers **Apple Pay** on its checkout page (enable it under *Settings →
+   Preferences*); it has no Google Pay. For both **Google Pay and Apple Pay** use Stripe —
+   its checkout shows them automatically wherever a wallet is set up.
 
 (Stripe instead: secret key + a webhook endpoint at the same URL with events
 `checkout.session.completed` and `invoice.paid` → its signing secret `whsec_…`.)
@@ -54,7 +57,7 @@ GitHub → your repo → **Settings → Secrets and variables → Actions → Ne
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | from step 3 | for Google sign-in |
 | `APPLE_CLIENT_ID`, `APPLE_CLIENT_SECRET` | Services ID + generated secret | for Apple sign-in |
 | `ACTIVATION_SECRET` | any long random phrase | optional: enables activation codes |
-| `PLAN_AMOUNT_MINOR`, `PLAN_CURRENCY`, `PLAN_MONTHS` | e.g. `500`, `USD`, `3` | optional (defaults: $5 / 3 months) |
+| `PLAN_AMOUNT_MINOR`, `PLAN_CURRENCY`, `PLAN_MONTHS` | e.g. `500`, `USD`, `1` | optional (defaults: $5 / month) |
 | `EMAIL_CONFIRMATIONS` | `on` | optional: require the email link before first sign-in |
 
 ### 5. Press Run — twice

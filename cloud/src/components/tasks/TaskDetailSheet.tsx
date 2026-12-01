@@ -11,6 +11,7 @@ import { listTimeLogs } from '@/db/repositories/tasks';
 import { computeTimerSnapshot } from '@/services/timers';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { Task, TaskTimeLog } from '@/types';
+import { addMinutesToTime, buildTimeline, formatActualSpan, formatSlot } from '@/services/timeline';
 import { formatClock } from '@/utils/dates';
 import { formatAllocation, formatDuration, formatDurationHuman } from '@/utils/format';
 
@@ -45,6 +46,7 @@ export function TaskDetailSheet({ task, now, onClose, onEdit, onToggleTimer, onC
   if (!task) return null;
   const snap = computeTimerSnapshot(task, now);
   const fraction = task.allocated_seconds > 0 ? Math.min(1, snap.elapsed / task.allocated_seconds) : null;
+  const actualSpan = formatActualSpan(buildTimeline([task], logs, now)[0]);
   const done = task.is_completed === 1;
 
   const stat = (label: string, value: string, danger?: boolean) => (
@@ -109,11 +111,19 @@ export function TaskDetailSheet({ task, now, onClose, onEdit, onToggleTimer, onC
         ) : null}
       </Card>
 
-      {task.reminder_at ? (
+      <View style={{ gap: 4 }}>
         <Txt variant="label" tone="secondary">
-          Alarm set for {formatClock(task.reminder_at)}
+          Planned: {task.planned_start ? formatSlot(task.planned_start, task.allocated_seconds > 0 ? addMinutesToTime(task.planned_start, task.allocated_seconds / 60) : null) : 'no start time set'}
         </Txt>
-      ) : null}
+        <Txt variant="label" tone="secondary">
+          Actual: {actualSpan}
+        </Txt>
+        {task.reminder_at ? (
+          <Txt variant="label" tone="secondary">
+            Alarm set for {formatClock(task.reminder_at)}
+          </Txt>
+        ) : null}
+      </View>
 
       <View style={{ gap: 8 }}>
         <Txt variant="heading">Sessions</Txt>

@@ -6,6 +6,7 @@ import { View } from 'react-native';
 
 import { ProgressRing } from '@/components/charts/ProgressRing';
 import { CATEGORY_ICONS } from '@/components/money/ExpenseRow';
+import { DayTimeline } from '@/components/tasks/DayTimeline';
 import { Button, IconButton } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { IconTile } from '@/components/ui/IconTile';
@@ -14,16 +15,16 @@ import { Screen } from '@/components/ui/Screen';
 import { Txt } from '@/components/ui/Typography';
 import { getGratitude } from '@/db/repositories/gratitude';
 import { listExpenses } from '@/db/repositories/money';
-import { listTasksForDate } from '@/db/repositories/tasks';
+import { listTasksForDate, listTimeLogsForDate } from '@/db/repositories/tasks';
 import { useAsyncData } from '@/hooks/useAsyncData';
 import { dayStats } from '@/services/analytics';
 import { evaluateDay } from '@/services/dayEvaluation';
-import { computeTimerSnapshot } from '@/services/timers';
+import { buildTimeline } from '@/services/timeline';
 import { useApp } from '@/state/AppProvider';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { DateKey } from '@/types';
 import { formatDayLong, isValidDateKey, relativeDayLabel } from '@/utils/dates';
-import { formatAllocation, formatDuration, formatDurationHuman, formatMoney, formatPercent } from '@/utils/format';
+import { formatDuration, formatDurationHuman, formatMoney, formatPercent } from '@/utils/format';
 
 export default function DaySummaryScreen() {
   const theme = useTheme();
@@ -34,8 +35,8 @@ export default function DaySummaryScreen() {
   const date: DateKey = params.date && isValidDateKey(params.date) ? params.date : today;
 
   const { data } = useAsyncData(async () => {
-    const [stats, tasks, expenses, gratitude] = await Promise.all([dayStats(db, date, settings), listTasksForDate(db, date), listExpenses(db, date), getGratitude(db, date)]);
-    return { stats, tasks, expenses, gratitude };
+    const [stats, tasks, logs, expenses, gratitude] = await Promise.all([dayStats(db, date, settings), listTasksForDate(db, date), listTimeLogsForDate(db, date), listExpenses(db, date), getGratitude(db, date)]);
+    return { stats, tasks, timeline: buildTimeline(tasks, logs), expenses, gratitude };
   }, [date, settings.default_daily_budget]);
 
   const currency = settings.currency_code;
@@ -89,25 +90,14 @@ export default function DaySummaryScreen() {
         {line('Actual', formatDurationHuman(stats?.time_spent_seconds ?? 0))}
         {line('Overtime logged', stats && stats.overtime_seconds > 0 ? `+${formatDuration(stats.overtime_seconds)}` : 'None', !!stats && stats.overtime_seconds > 0)}
         {stats && stats.allocated_seconds > 0 ? <ProgressBar value={stats.time_spent_seconds / stats.allocated_seconds} /> : null}
-        <View style={{ gap: 8, marginTop: 10 }}>
-          {(data?.tasks ?? []).map((task) => {
-            const snap = computeTimerSnapshot(task);
-            const over = task.overtime_seconds > 0 || snap.isOvertime;
-            return (
-              <View key={task.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6, borderTopWidth: 1, borderTopColor: theme.colors.border }}>
-                <Feather name={task.is_completed ? 'check-circle' : 'circle'} size={16} color={task.is_completed ? theme.colors.success : theme.colors.textTertiary} />
-                <Txt variant="label" numberOfLines={1} style={{ flex: 1 }} tone={task.is_completed ? 'primary' : 'secondary'}>
-                  {task.title}
-                </Txt>
-                <Txt variant="caption" tone={over ? 'danger' : 'tertiary'} style={{ fontVariant: ['tabular-nums'] }}>
-                  {task.allocated_seconds > 0 ? `${formatAllocation(task.allocated_seconds)} → ` : ''}
-                  {formatDuration(snap.elapsed)}
-                  {over ? ` (+${formatDuration(Math.max(task.overtime_seconds, snap.overtime))})` : ''}
-                </Txt>
-              </View>
-            );
-          })}
-        </View>
+      </Card>
+
+      <Card>
+        <Txt variant="heading">Timeline</Txt>
+        <Txt variant="caption" tone="tertiary" style={{ marginBottom: 10 }}>
+          When you set out to do each task, and when you actually started and finished.
+        </Txt>
+        <DayTimeline rows={data?.timeline ?? []} />
       </Card>
 
       <Card>

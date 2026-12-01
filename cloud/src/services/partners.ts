@@ -11,12 +11,20 @@ import type { DateKey } from '@/types';
 
 export type PartnerLevel = 1 | 2 | 3 | 4;
 
-export const LEVELS: { level: PartnerLevel; title: string; detail: string }[] = [
-  { level: 1, title: 'Progress only', detail: 'They see the percentage of your shared tasks done each day — never the tasks themselves.' },
-  { level: 2, title: 'See the list', detail: 'They see which tasks you shared and whether each is done, but cannot change anything.' },
-  { level: 3, title: 'See and tick off', detail: 'They can also mark your shared tasks as done (you see who ticked it).' },
-  { level: 4, title: 'Joint list', detail: 'All of the above, plus a joint list: tasks either of you adds there appear in both to-do lists.' },
+/**
+ * Levels 1–2 make someone an accountability partner (they watch); levels
+ * 3–4 make them a helpmate (they can act: tick things off, share a joint list).
+ */
+export const LEVELS: { level: PartnerLevel; title: string; role: 'Accountability partner' | 'Helpmate'; detail: string }[] = [
+  { level: 1, title: 'Progress only', role: 'Accountability partner', detail: 'They see the percentage of your shared tasks done each day — never the tasks themselves.' },
+  { level: 2, title: 'See the list', role: 'Accountability partner', detail: 'They see which tasks you shared, when each was planned and done, but cannot change anything.' },
+  { level: 3, title: 'See and tick off', role: 'Helpmate', detail: 'They can also mark your shared tasks as done for you (you see who ticked it).' },
+  { level: 4, title: 'Joint list', role: 'Helpmate', detail: 'All of the above, plus a joint list: tasks either of you adds there appear in both to-do lists.' },
 ];
+
+export function roleForLevel(level: number): string {
+  return LEVELS.find((l) => l.level === level)?.role ?? 'No access';
+}
 
 export interface Partner {
   partner_id: string;
@@ -46,6 +54,7 @@ export interface PartnerDayTask {
   time_spent_seconds: number;
   overtime_seconds: number;
   reminder_at: string | null;
+  planned_start?: string | null; // 'HH:MM' (servers before 1.2.0 omit it)
   sort_order: number;
 }
 

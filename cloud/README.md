@@ -6,7 +6,7 @@ tasks, notes, journal, budgets, gratitude, My Gratitude Fortress), plus:
 - **Sign in** with Google, Apple, or any email + password.
 - **Local-first** — every entry is saved on the phone the instant you write it. No
   spinners, no waiting for the network, works with no connection at all.
-- **Background cloud sync** on the **Plus plan ($5 / 3 months)**: whenever the phone is
+- **Background cloud sync** on the **Plus plan ($5 / month)**: whenever the phone is
   online — on open, a few seconds after a change, every 10 minutes while open, and
   periodically in the background — changes are pushed to your own Supabase project and
   other devices' changes are pulled. Photos and voice clips go to private cloud storage.

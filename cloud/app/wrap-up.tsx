@@ -10,11 +10,14 @@ import { Card } from '@/components/ui/Card';
 import { Screen } from '@/components/ui/Screen';
 import { TextField } from '@/components/ui/TextField';
 import { Txt } from '@/components/ui/Typography';
+import { DayTimeline } from '@/components/tasks/DayTimeline';
 import { getGratitude, saveGratitude } from '@/db/repositories/gratitude';
+import { listTasksForDate, listTimeLogsForDate } from '@/db/repositories/tasks';
 import { useAsyncData } from '@/hooks/useAsyncData';
 import { dayStats } from '@/services/analytics';
 import { evaluateDay, type DayVerdict } from '@/services/dayEvaluation';
 import { hapticSuccess, hapticWarning } from '@/services/haptics';
+import { buildTimeline } from '@/services/timeline';
 import { useApp } from '@/state/AppProvider';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { DateKey } from '@/types';
@@ -36,8 +39,8 @@ export default function WrapUpScreen() {
   const scale = useRef(new Animated.Value(0.6)).current;
 
   const { data } = useAsyncData(async () => {
-    const [stats, existing] = await Promise.all([dayStats(db, date, settings), getGratitude(db, date)]);
-    return { stats, existing };
+    const [stats, existing, tasks, logs] = await Promise.all([dayStats(db, date, settings), getGratitude(db, date), listTasksForDate(db, date), listTimeLogsForDate(db, date)]);
+    return { stats, existing, timeline: buildTimeline(tasks, logs) };
   }, [date]);
 
   useEffect(() => {
@@ -114,6 +117,15 @@ export default function WrapUpScreen() {
                 </View>
               ))}
             </View>
+          </Card>
+        ) : null}
+        {data && data.timeline.length > 0 ? (
+          <Card>
+            <Txt variant="heading">How the day ran</Txt>
+            <Txt variant="caption" tone="tertiary" style={{ marginBottom: 8 }}>
+              Planned slot vs the time you actually started and finished.
+            </Txt>
+            <DayTimeline rows={data.timeline} compact />
           </Card>
         ) : null}
         <Button label="Done" size="lg" fullWidth onPress={() => router.back()} />

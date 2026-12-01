@@ -44,6 +44,10 @@ export function LevelPicker({ value, onChange, max = 4 }: LevelPickerProps) {
             <View style={{ flex: 1 }}>
               <Txt variant="bodyStrong">
                 {l.level}. {l.title}
+                <Txt variant="caption" tone="accent">
+                  {'  '}
+                  {l.role}
+                </Txt>
               </Txt>
               <Txt variant="caption" tone="secondary">
                 {l.detail}

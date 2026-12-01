@@ -2,13 +2,15 @@ import * as ScreenCapture from 'expo-screen-capture';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 
-import { authenticateWithBiometrics, isLockArmed, type AuthOutcome } from '@/services/auth';
+import { authenticateWithBiometrics, authenticateWithPassword, isLockArmed, type AuthOutcome } from '@/services/auth';
 import { isLockSuspended } from '@/state/lockSuspension';
 import { useApp } from '@/state/AppProvider';
 
 interface LockContextValue {
-  /** True while the fingerprint gate is closed. */
+  /** True while the gate is closed. */
   locked: boolean;
+  /** Which ways in are enabled on this device. */
+  methods: { biometric: boolean; password: boolean };
   /** True while the app is inactive (app switcher, biometric sheet) — content is masked. */
   curtain: boolean;
   /** Whether the gate is armed at all (false only during first-run onboarding). */
@@ -16,6 +18,7 @@ interface LockContextValue {
   busy: boolean;
   message: string | null;
   attemptUnlock: () => Promise<AuthOutcome>;
+  unlockWithPassword: (password: string) => Promise<AuthOutcome>;
   lockNow: () => void;
   /** Called right after onboarding succeeds so the gate arms without re-prompting. */
   markArmedAndUnlocked: () => void;
@@ -28,8 +31,11 @@ const REAUTH_GRACE_MS = 1500;
 export function LockProvider({ children }: { children: React.ReactNode }) {
   const { profile, settings } = useApp();
   const onboarded = profile?.onboarding_completed === 1;
-  // Cloud edition: the fingerprint lock is a choice (Settings → Security).
-  const lockWanted = settings.lock_enabled && profile?.fingerprint_enabled === 1;
+  // Cloud edition: the lock is a choice (Settings → Security) — biometrics, a
+  // password, or both.
+  const biometric = profile?.fingerprint_enabled === 1;
+  const password = settings.lock_password_set;
+  const lockWanted = settings.lock_enabled && (biometric || password);
 
   const [armed, setArmed] = useState<boolean>(onboarded && lockWanted);
   const [locked, setLocked] = useState<boolean>(onboarded && lockWanted);
@@ -78,7 +84,11 @@ export function LockProvider({ children }: { children: React.ReactNode }) {
     };
   }, [settings.block_screenshots]);
 
+  const biometricRef = useRef(biometric);
+  biometricRef.current = biometric;
+
   const attemptUnlock = useCallback(async (): Promise<AuthOutcome> => {
+    if (!biometricRef.current) return { ok: false, reason: 'no_hardware', message: 'Enter your Excerpts password to unlock.' };
     if (authenticating.current) return { ok: false, reason: 'cancelled', message: 'Already scanning.' };
     authenticating.current = true;
     setBusy(true);
@@ -100,6 +110,23 @@ export function LockProvider({ children }: { children: React.ReactNode }) {
       setTimeout(() => {
         authenticating.current = false;
       }, 700);
+    }
+  }, []);
+
+  const unlockWithPassword = useCallback(async (candidate: string): Promise<AuthOutcome> => {
+    setBusy(true);
+    try {
+      const outcome = await authenticateWithPassword(candidate);
+      if (outcome.ok) {
+        lastUnlockAt.current = Date.now();
+        setLocked(false);
+        setMessage(null);
+      } else {
+        setMessage(outcome.message);
+      }
+      return outcome;
+    } finally {
+      setBusy(false);
     }
   }, []);
 
@@ -132,7 +159,7 @@ export function LockProvider({ children }: { children: React.ReactNode }) {
       }
       if (state === 'active') {
         setCurtain(false);
-        if (armedRef.current && lockedRef.current && !authenticating.current) {
+        if (armedRef.current && lockedRef.current && biometricRef.current && !authenticating.current) {
           setTimeout(() => {
             if (lockedRef.current && !authenticating.current) attemptUnlock().catch(() => undefined);
           }, 250);
@@ -142,18 +169,19 @@ export function LockProvider({ children }: { children: React.ReactNode }) {
     return () => sub.remove();
   }, [attemptUnlock]);
 
-  // Cold start: prompt immediately once the gate is armed.
+  // Cold start: prompt immediately once the gate is armed (biometrics only — a
+  // password is typed on the lock screen itself).
   useEffect(() => {
-    if (armed && locked && !authenticating.current && AppState.currentState === 'active') {
+    if (armed && locked && biometric && !authenticating.current && AppState.currentState === 'active') {
       const t = setTimeout(() => attemptUnlock().catch(() => undefined), 350);
       return () => clearTimeout(t);
     }
     return undefined;
-  }, [armed, locked, attemptUnlock]);
+  }, [armed, locked, biometric, attemptUnlock]);
 
   const value = useMemo<LockContextValue>(
-    () => ({ locked: armed && locked, curtain, armed, busy, message, attemptUnlock, lockNow, markArmedAndUnlocked }),
-    [armed, locked, curtain, busy, message, attemptUnlock, lockNow, markArmedAndUnlocked],
+    () => ({ locked: armed && locked, methods: { biometric, password }, curtain, armed, busy, message, attemptUnlock, unlockWithPassword, lockNow, markArmedAndUnlocked }),
+    [armed, locked, biometric, password, curtain, busy, message, attemptUnlock, unlockWithPassword, lockNow, markArmedAndUnlocked],
   );
 
   return <LockContext.Provider value={value}>{children}</LockContext.Provider>;

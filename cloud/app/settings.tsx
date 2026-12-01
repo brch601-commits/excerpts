@@ -14,7 +14,8 @@ import { Screen } from '@/components/ui/Screen';
 import { TextField } from '@/components/ui/TextField';
 import { Txt } from '@/components/ui/Typography';
 import { setDisplayName } from '@/db/repositories/profile';
-import { armLock, authenticateWithBiometrics } from '@/services/auth';
+import { PasswordSheet, type PasswordSheetMode } from '@/components/PasswordSheet';
+import { armLock, authenticateWithBiometrics, checkBiometrics, disarmLock } from '@/services/auth';
 import { clearErrorLog, readErrorLog } from '@/services/crashLog';
 import { PREMIUM } from '@/services/premium';
 import { remainingInCycle } from '@/services/quoteRotation';
@@ -46,16 +47,29 @@ export default function SettingsScreen() {
   const syncLabel =
     account.sync.state === 'syncing' ? 'syncing…' : account.sync.state === 'offline' ? 'offline, will sync when connected' : account.sync.state === 'error' ? 'sync needs attention' : account.sync.pending > 0 ? `${account.sync.pending} waiting to sync` : 'synced';
 
-  const toggleLock = async (on: boolean) => {
+  const [biometricLabel, setBiometricLabel] = useState('fingerprint');
+  const [passwordSheet, setPasswordSheet] = useState<PasswordSheetMode | null>(null);
+  const biometricOn = profile?.fingerprint_enabled === 1;
+  const lockOn = settings.lock_enabled && (biometricOn || settings.lock_password_set);
+
+  useEffect(() => {
+    checkBiometrics().then((a) => setBiometricLabel(a.label));
+  }, []);
+
+  /** Biometrics on/off. The lock itself stays on while any method remains. */
+  const toggleBiometric = async (on: boolean) => {
     if (!on) {
       await db.runAsync('UPDATE user_profile SET fingerprint_enabled = 0 WHERE id = 1');
-      await updateSettings({ lock_enabled: false });
+      if (!settings.lock_password_set) {
+        await disarmLock();
+        await updateSettings({ lock_enabled: false });
+      }
       await refreshProfile();
       return;
     }
-    const outcome = await authenticateWithBiometrics('Confirm your fingerprint to turn the lock on');
+    const outcome = await authenticateWithBiometrics(`Confirm your ${biometricLabel} to turn the lock on`);
     if (!outcome.ok) {
-      Alert.alert('Fingerprint needed', outcome.message);
+      Alert.alert('Not confirmed', outcome.message);
       return;
     }
     await db.runAsync('UPDATE user_profile SET fingerprint_enabled = 1 WHERE id = 1');
@@ -63,6 +77,19 @@ export default function SettingsScreen() {
     await updateSettings({ lock_enabled: true });
     await refreshProfile();
     markArmedAndUnlocked();
+  };
+
+  /** After the password sheet changed the secure store. */
+  const onPasswordChanged = async (set: boolean) => {
+    if (set) {
+      await updateSettings({ lock_enabled: true, lock_password_set: true });
+      markArmedAndUnlocked();
+    } else if (biometricOn) {
+      await updateSettings({ lock_password_set: false });
+    } else {
+      await disarmLock();
+      await updateSettings({ lock_enabled: false, lock_password_set: false });
+    }
   };
 
   useEffect(() => {
@@ -102,7 +129,7 @@ export default function SettingsScreen() {
     <Screen>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
         <IconButton icon="arrow-left" onPress={() => router.back()} accessibilityLabel="Back" />
-        {settings.lock_enabled && profile?.fingerprint_enabled === 1 ? <Button label="Lock now" icon="lock" size="sm" variant="navy" onPress={() => { lockNow(); router.back(); }} /> : null}
+        {lockOn ? <Button label="Lock now" icon="lock" size="sm" variant="navy" onPress={() => { lockNow(); router.back(); }} /> : null}
       </View>
       <View>
         <Txt variant="display">Settings</Txt>
@@ -132,11 +159,25 @@ export default function SettingsScreen() {
         'Security',
         <View>
           {row(
-            'Fingerprint lock',
-            settings.lock_enabled && profile?.fingerprint_enabled === 1
-              ? 'On. Excerpts locks every time it leaves the screen and only your fingerprint reopens it.'
-              : 'Off. Anyone with your unlocked phone can open Excerpts.',
-            toggle(settings.lock_enabled && profile?.fingerprint_enabled === 1, (v) => toggleLock(v)),
+            `Unlock with ${biometricLabel}`,
+            lockOn && biometricOn
+              ? `On. Excerpts locks every time it leaves the screen; your ${biometricLabel} reopens it${settings.lock_password_set ? ', with the password as fallback' : ''}.`
+              : settings.lock_password_set
+                ? 'Off. The password alone opens Excerpts.'
+                : 'Off. Anyone with your unlocked phone can open Excerpts.',
+            toggle(lockOn && biometricOn, (v) => toggleBiometric(v)),
+          )}
+          {row(
+            'Excerpts password',
+            settings.lock_password_set ? 'Set. Kept in this phone’s secure store; never synced.' : 'Not set. A password works on any phone, with or without a sensor.',
+            settings.lock_password_set ? (
+              <View style={{ flexDirection: 'row', gap: 6 }}>
+                <Button label="Change" size="sm" variant="secondary" onPress={() => setPasswordSheet('change')} />
+                <Button label="Remove" size="sm" variant="ghost" onPress={() => setPasswordSheet('remove')} />
+              </View>
+            ) : (
+              <Button label="Set" size="sm" variant="secondary" onPress={() => setPasswordSheet('set')} />
+            ),
           )}
           {row(
             'Block screenshots',
@@ -305,6 +346,7 @@ export default function SettingsScreen() {
           ) : null}
         </View>,
       )}
+      <PasswordSheet visible={passwordSheet !== null} mode={passwordSheet ?? 'set'} onClose={() => setPasswordSheet(null)} onDone={onPasswordChanged} />
     </Screen>
   );
 }

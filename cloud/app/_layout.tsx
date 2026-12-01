@@ -146,6 +146,7 @@ function RootNavigator() {
         <Stack.Screen name="partners/joint/[pair]" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="onboarding/welcome" options={{ animation: 'fade' }} />
         <Stack.Screen name="onboarding/setup" />
+        <Stack.Screen name="onboarding/plan" options={{ presentation: 'transparentModal', animation: 'slide_from_bottom', gestureEnabled: false }} />
         <Stack.Screen name="(tabs)" options={{ animation: 'fade' }} />
         <Stack.Screen name="note/[id]" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="journal/[date]" options={{ animation: 'slide_from_right' }} />

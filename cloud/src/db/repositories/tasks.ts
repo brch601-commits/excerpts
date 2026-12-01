@@ -11,6 +11,7 @@ export interface NewTaskInput {
   reminder_at?: string | null;
   shared_with_partner?: boolean;
   joint_pair_id?: string | null;
+  planned_start?: string | null; // 'HH:MM'
 }
 
 export interface TaskPatch {
@@ -22,6 +23,7 @@ export interface TaskPatch {
   notification_id?: string | null;
   shared_with_partner?: boolean;
   joint_pair_id?: string | null;
+  planned_start?: string | null;
 }
 
 export async function listTasksForDate(db: SQLiteDatabase, date: DateKey): Promise<Task[]> {
@@ -42,8 +44,8 @@ export async function createTask(db: SQLiteDatabase, input: NewTaskInput): Promi
   );
   const sortOrder = (maxRow?.m ?? -1) + 1;
   const result = await db.runAsync(
-    `INSERT INTO tasks (date, title, notes, allocated_seconds, reminder_at, sort_order, created_at, updated_at, shared_with_partner, joint_pair_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO tasks (date, title, notes, allocated_seconds, reminder_at, sort_order, created_at, updated_at, shared_with_partner, joint_pair_id, planned_start)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       input.date,
       input.title.trim(),
@@ -55,6 +57,7 @@ export async function createTask(db: SQLiteDatabase, input: NewTaskInput): Promi
       ts,
       input.shared_with_partner || input.joint_pair_id ? 1 : 0,
       input.joint_pair_id || null,
+      input.planned_start || null,
     ],
   );
   const task = await getTask(db, result.lastInsertRowId);
@@ -99,6 +102,10 @@ export async function updateTask(db: SQLiteDatabase, id: number, patch: TaskPatc
     if (patch.joint_pair_id) {
       sets.push('shared_with_partner = 1');
     }
+  }
+  if (patch.planned_start !== undefined) {
+    sets.push('planned_start = ?');
+    params.push(patch.planned_start || null);
   }
   if (sets.length === 0) return;
   sets.push('updated_at = ?');
@@ -217,6 +224,14 @@ export async function insertTimeLog(
       log.started_at,
       log.ended_at,
     ],
+  );
+}
+
+/** Every timer session of the tasks on a date, oldest first (for the day's timeline). */
+export async function listTimeLogsForDate(db: SQLiteDatabase, date: DateKey): Promise<TaskTimeLog[]> {
+  return db.getAllAsync<TaskTimeLog>(
+    `SELECT l.* FROM task_time_logs l JOIN tasks t ON t.id = l.task_id WHERE t.date = ? ORDER BY l.started_at ASC`,
+    [date],
   );
 }
 

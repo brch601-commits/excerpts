@@ -1,14 +1,15 @@
 import { Feather } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import React, { useState } from 'react';
-import { Alert, View } from 'react-native';
+import { View } from 'react-native';
 
 import { Button, IconButton } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Screen } from '@/components/ui/Screen';
 import { TextField } from '@/components/ui/TextField';
 import { Txt } from '@/components/ui/Typography';
-import { AccountError, createCheckout, openCheckout, redeemActivationCode } from '@/services/account';
+import { useCheckout } from '@/hooks/useCheckout';
+import { redeemActivationCode } from '@/services/account';
 import { hapticSuccess, hapticWarning } from '@/services/haptics';
 import { PREMIUM, formatCodeForDisplay } from '@/services/premium';
 import { useAccount } from '@/state/AccountProvider';
@@ -16,23 +17,22 @@ import { useTheme } from '@/theme/ThemeProvider';
 import { formatDayLong } from '@/utils/dates';
 
 /**
- * Free vs Plus. Free is the whole app on this phone. Plus ($5 / 3 months)
- * adds background cloud sync, use on every device, and restore to a new
- * phone. Payment happens on the hosted checkout page (Paystack or Stripe,
- * whichever the server is configured with); the server confirms it and the
- * plan turns on here within seconds.
+ * Free vs Plus. Free is the whole app on this phone. Plus ($5 / month) adds
+ * background cloud sync, every device, restore to a new phone, accountability
+ * partners / helpmates and video in the journal. Payment happens on the
+ * hosted checkout page (Paystack or Stripe — cards, Google Pay, Apple Pay);
+ * the server confirms it and the plan turns on here within seconds.
  */
 export default function PricingScreen() {
   const theme = useTheme();
   const router = useRouter();
   const { user, isPremium, premiumUntil, profile, refreshProfile, syncNow, configured } = useAccount();
+  const paysWith = PREMIUM.paymentMethodsLabel;
 
-  const [checkingOut, setCheckingOut] = useState(false);
-  const [confirming, setConfirming] = useState(false);
+  const { subscribe, checkingOut, confirming, status, setStatus } = useCheckout();
   const [code, setCode] = useState('');
   const [codeBusy, setCodeBusy] = useState(false);
   const [codeError, setCodeError] = useState<string | null>(null);
-  const [status, setStatus] = useState<string | null>(null);
 
   const feature = (icon: string, text: string, included = true) => (
     <View key={text} style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -42,47 +42,6 @@ export default function PricingScreen() {
       </Txt>
     </View>
   );
-
-  /** After the browser returns, the webhook may take a few seconds to land. */
-  const confirmPayment = async () => {
-    setConfirming(true);
-    try {
-      for (let i = 0; i < 8; i++) {
-        const p = await refreshProfile();
-        if (p?.premium_until && p.premium_until >= new Date().toISOString().slice(0, 10)) {
-          hapticSuccess();
-          setStatus(`Plus is active until ${formatDayLong(p.premium_until)}. Syncing now…`);
-          syncNow().catch(() => undefined);
-          return;
-        }
-        await new Promise((r) => setTimeout(r, 2500));
-      }
-      setStatus('Payment not confirmed yet. If you completed it, pull down to refresh in a minute — the confirmation can take a moment to arrive.');
-    } finally {
-      setConfirming(false);
-    }
-  };
-
-  const subscribe = async () => {
-    if (!user) {
-      router.push('/auth/sign-in');
-      return;
-    }
-    setStatus(null);
-    setCheckingOut(true);
-    try {
-      const { url } = await createCheckout();
-      const outcome = await openCheckout(url);
-      if (outcome === 'returned') await confirmPayment();
-      else setStatus('Checkout closed. You can come back any time.');
-    } catch (e) {
-      hapticWarning();
-      const message = e instanceof AccountError ? e.message : 'Could not open checkout.';
-      Alert.alert('Checkout', message);
-    } finally {
-      setCheckingOut(false);
-    }
-  };
 
   const redeem = async () => {
     setCodeError(null);
@@ -150,6 +109,8 @@ export default function PricingScreen() {
           {feature('check', 'My Gratitude Fortress')}
           {feature('check', 'Works fully offline')}
           {feature('cloud-off', 'Cloud sync and multi-device', false)}
+          {feature('users', 'Accountability partner / helpmate and joint lists', false)}
+          {feature('video', 'Video in the journal', false)}
         </View>
       </Card>
 
@@ -175,11 +136,18 @@ export default function PricingScreen() {
           {feature('check', 'Background sync whenever you are online — nothing ever waits for the network')}
           {feature('check', 'Use on all your phones and tablets, always up to date')}
           {feature('check', 'Restore everything on a new phone by signing in')}
-          {feature('check', 'Photos and voice clips kept in your own private cloud storage')}
-          {feature('check', 'Cancel any time; the plan runs to the end of the period')}
+          {feature('check', 'Photos, voice clips and videos kept in your own private cloud storage')}
+          {feature('check', 'An accountability partner or helpmate: progress, shared lists, tick-off, joint lists')}
+          {feature('check', 'Cancel any time; the plan runs to the end of the month')}
         </View>
         <View style={{ marginTop: 16, gap: 8 }}>
-          <Button label={isPremium ? 'Extend 3 more months' : user ? `Get Plus — ${PREMIUM.priceLabel}` : 'Sign in to get Plus'} icon="cloud" size="lg" fullWidth loading={checkingOut || confirming} disabled={!configured} onPress={subscribe} />
+          <Button label={isPremium ? 'Extend by a month' : user ? `Get Plus — ${PREMIUM.priceLabel}` : 'Sign in to get Plus'} icon="cloud" size="lg" fullWidth loading={checkingOut || confirming} disabled={!configured} onPress={subscribe} />
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+            <Feather name="credit-card" size={12} color={theme.colors.textTertiary} />
+            <Txt variant="caption" tone="tertiary" align="center">
+              {paysWith}
+            </Txt>
+          </View>
           {confirming ? (
             <Txt variant="caption" tone="secondary" align="center">
               Waiting for the payment confirmation…

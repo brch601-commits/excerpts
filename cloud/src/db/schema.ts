@@ -239,6 +239,19 @@ export const MIGRATIONS: Migration[] = [
       ...partnerUpgradeStatements(),
     ],
   },
+  {
+    version: 7,
+    statements: [
+      // Planned start time of a task ('HH:MM' on its date): with the allocation it
+      // gives the planned slot, shown against the actual start / finish times.
+      `ALTER TABLE tasks ADD COLUMN planned_start TEXT`,
+      // Lock methods on this device: biometrics live in user_profile.fingerprint_enabled,
+      // the password hash in the secure store; this flag mirrors "a password is set".
+      `INSERT OR IGNORE INTO app_settings (key, value) VALUES
+        ('lock_password_set', '0'),
+        ('plan_prompt_done', '0');`,
+    ],
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

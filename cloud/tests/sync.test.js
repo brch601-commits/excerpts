@@ -100,7 +100,7 @@ async function test(name, fn) {
   await test('migration adds uuid columns, change log and triggers to every synced table', async () => {
     const db = await newPhone();
     const version = await db.getFirstAsync('PRAGMA user_version');
-    assert.equal(version.user_version, 6);
+    assert.equal(version.user_version, 7);
     for (const t of SYNC_TABLES) {
       const cols = await db.getAllAsync(`PRAGMA table_info(${t.name})`);
       assert.ok(cols.some((c) => c.name === 'uuid'), `${t.name} has uuid`);

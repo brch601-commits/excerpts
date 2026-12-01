@@ -36,6 +36,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   premium_checked_at: '',
   keep_videos_local: false,
   partner_nudges: true,
+  lock_password_set: false,
+  plan_prompt_done: false,
 };
 
 type SettingKey = keyof AppSettings;

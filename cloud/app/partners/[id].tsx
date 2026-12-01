@@ -17,7 +17,7 @@ import { completePartnerTask, levelTitle, partnerDay, partnerRange, removePartne
 import { useAccount } from '@/state/AccountProvider';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { DateKey } from '@/types';
-import { addDays, formatDayLabel, formatDayLong, todayKey } from '@/utils/dates';
+import { addDays, format12h, formatClock, formatDayLabel, formatDayLong, todayKey } from '@/utils/dates';
 import { formatDuration, formatPercent, safePercent } from '@/utils/format';
 
 /**
@@ -219,8 +219,10 @@ export default function PartnerScreen() {
                         {t.title}
                       </Txt>
                       <Txt variant="caption" tone={t.overtime_seconds > 0 ? 'danger' : 'tertiary'}>
+                        {t.planned_start ? `at ${format12h(t.planned_start)} · ` : ''}
                         {t.allocated_seconds > 0 ? `${formatDuration(t.allocated_seconds)} planned` : 'no allocation'}
                         {t.time_spent_seconds > 0 ? ` · ${formatDuration(t.time_spent_seconds)} spent` : ''}
+                        {done && t.completed_at ? ` · done ${formatClock(t.completed_at)}` : ''}
                         {t.completed_by ? ` · ticked by ${t.completed_by}` : ''}
                       </Txt>
                     </View>

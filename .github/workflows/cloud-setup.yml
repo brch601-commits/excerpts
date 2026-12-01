@@ -107,7 +107,7 @@ jobs:
           echo "::add-mask::$service_role"
           : > /tmp/secrets.env
           echo "SERVICE_ROLE_KEY=$service_role" >> /tmp/secrets.env
-          echo "PLAN_MONTHS=${PLAN_MONTHS:-3}" >> /tmp/secrets.env
+          echo "PLAN_MONTHS=${PLAN_MONTHS:-1}" >> /tmp/secrets.env
           echo "PLAN_AMOUNT_MINOR=${PLAN_AMOUNT_MINOR:-500}" >> /tmp/secrets.env
           echo "PLAN_CURRENCY=${PLAN_CURRENCY:-USD}" >> /tmp/secrets.env
           if [ -n "$PAYSTACK_SECRET_KEY" ]; then

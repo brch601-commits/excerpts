@@ -5,7 +5,7 @@ import type { AppSettings, DateKey } from '@/types';
 import { isValidDateKey } from '@/utils/dates';
 
 /**
- * Cloud-backup plan ("$5 per 3 months") unlocked with an activation code.
+ * Cloud-backup plan ("$5 per month") unlocked with an activation code.
  *
  * No payment processor exists inside the app (and the app has no internet
  * permission), so the flow is: the buyer pays through PAYMENT_URL (any payment
@@ -24,6 +24,8 @@ export const PREMIUM = {
   months: premiumConfig.months,
   paymentUrl: premiumConfig.paymentUrl,
   supportEmail: premiumConfig.supportEmail,
+  /** Shown under the Get Plus button; the hosted checkout offers whichever the server's provider supports. */
+  paymentMethodsLabel: 'Pay with Google Pay, Apple Pay or a card on a secure checkout page',
 } as const;
 
 const SECRET = premiumConfig.licenseSecret;

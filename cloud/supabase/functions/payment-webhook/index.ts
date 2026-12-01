@@ -34,7 +34,7 @@ function timingSafeEqual(a: string, b: string): boolean {
 Deno.serve(async (req) => {
   const raw = await req.text();
   const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SERVICE_ROLE_KEY') ?? Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
-  const defaultMonths = Number(Deno.env.get('PLAN_MONTHS') ?? '3');
+  const defaultMonths = Number(Deno.env.get('PLAN_MONTHS') ?? '1');
 
   async function grant(userId: string, provider: string, reference: string, amount: number | null, currency: string | null, months: number, rawEvent: unknown): Promise<Response> {
     // Idempotent: a reference is only ever granted once.
