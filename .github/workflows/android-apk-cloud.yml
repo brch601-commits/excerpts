@@ -113,7 +113,8 @@ jobs:
       - name: Package the source code (Expo project + generated Android Studio project)
         run: |
           # The Expo / React Native project exactly as committed (what you edit).
-          git archive --format=zip --prefix=excerpts-cloud/ -o out/excerpts-cloud-source.zip HEAD:cloud
+          (cd "$GITHUB_WORKSPACE" && git archive --format=zip --prefix=excerpts-cloud/ -o cloud/out/excerpts-cloud-source.zip HEAD:cloud)
+          unzip -l out/excerpts-cloud-source.zip | tail -1
           # The native Android project that prebuild generated (open in Android Studio).
           zip -qry out/excerpts-cloud-android-project.zip android -x 'android/build/*' 'android/app/build/*' 'android/.gradle/*' 'android/app/.cxx/*'
           ls -la out
