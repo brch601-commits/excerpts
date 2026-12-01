@@ -101,6 +101,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     'expo-router',
     'expo-sqlite',
     'expo-secure-store',
+    // iOS: adds the 'processing' background mode and the BGTaskScheduler identifier the
+    // background sync needs (prebuild does not apply this plugin on its own).
+    'expo-background-task',
     [
       'expo-splash-screen',
       {
