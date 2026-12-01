@@ -45,12 +45,12 @@ jobs:
 
       - name: Select Xcode
         run: |
-          # Expo SDK 58 targets iOS 27, i.e. Xcode 27: its precompiled ExpoModulesJSI matches that
-          # toolchain; with any Xcode 26.x it falls back to compiling from source and Swift 6.2/6.3
-          # rejects it ("sending 'slot' risks causing data races").
+          # ExpoModulesJSI is compiled from source during the Xcode build; Swift 6.2+ rejects one
+          # capture in it ("sending 'slot' risks causing data races"), which tools/patch-expo-jsi.js
+          # fixes. Prefer a recent, stable Xcode 26.
           ls -d /Applications/Xcode*.app
           pick=""
-          for v in 27.3 27.2 27.1 27.0 27 26.2 26.1 26.0; do
+          for v in 26.2 26.1 26.3 26.0; do
             if [ -d "/Applications/Xcode_$v.app" ]; then pick="/Applications/Xcode_$v.app"; break; fi
           done
           if [ -z "$pick" ]; then echo "::error::No suitable Xcode found"; exit 1; fi
@@ -83,6 +83,9 @@ jobs:
 
       - name: Align native package versions with the Expo SDK
         run: npx expo install --fix
+
+      - name: Patch expo-modules-jsi for the newer Swift compiler
+        run: node tools/patch-expo-jsi.js
 
       - name: Generate the ios/ project (Continuous Native Generation)
         run: npx expo prebuild --platform ios --clean
