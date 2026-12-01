@@ -31,7 +31,7 @@ concurrency:
 jobs:
   build:
     name: Prebuild + xcodebuild
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 90
     defaults:
       run:
@@ -45,11 +45,12 @@ jobs:
 
       - name: Select Xcode
         run: |
-          # Xcode 26.3's Swift 6.3 rejects expo-modules-jsi (strict-concurrency "sending 'slot'
-          # risks causing data races"); Expo SDK 58 builds with Xcode 26.0–26.2 and 16.4.
+          # Expo SDK 58 targets iOS 27, i.e. Xcode 27: its precompiled ExpoModulesJSI matches that
+          # toolchain; with any Xcode 26.x it falls back to compiling from source and Swift 6.2/6.3
+          # rejects it ("sending 'slot' risks causing data races").
           ls -d /Applications/Xcode*.app
           pick=""
-          for v in 26.2 26.1 26.0 16.4 16.3; do
+          for v in 27.3 27.2 27.1 27.0 27 26.2 26.1 26.0; do
             if [ -d "/Applications/Xcode_$v.app" ]; then pick="/Applications/Xcode_$v.app"; break; fi
           done
           if [ -z "$pick" ]; then echo "::error::No suitable Xcode found"; exit 1; fi
