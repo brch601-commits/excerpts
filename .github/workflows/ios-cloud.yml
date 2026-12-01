@@ -87,13 +87,19 @@ jobs:
           echo "scheme=$scheme" >> "$GITHUB_OUTPUT"
           echo "Workspace $ws · scheme $scheme"
 
-      - name: Build for the iOS Simulator
+      - name: Build for the iOS Simulator (Apple Silicon)
         run: |
-          set -o pipefail
-          xcodebuild -workspace "${{ steps.xc.outputs.workspace }}" -scheme "${{ steps.xc.outputs.scheme }}" \
+          # arm64 only: the prebuilt React Native / Expo frameworks no longer ship x86_64 simulator slices.
+          if ! xcodebuild -workspace "${{ steps.xc.outputs.workspace }}" -scheme "${{ steps.xc.outputs.scheme }}" \
             -configuration Release -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath build/sim CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
-            build | tail -200
+            -derivedDataPath build/sim ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build > build-sim.log 2>&1; then
+            echo "::error::Simulator build failed — error lines follow"
+            grep -nE "error:|BUILD FAILED|The following build commands failed" build-sim.log | head -80
+            grep -nE -B3 -A12 "^\s*(error|fatal error):|: error:" build-sim.log | head -200
+            exit 1
+          fi
+          tail -5 build-sim.log
           app=$(ls -d build/sim/Build/Products/Release-iphonesimulator/*.app | head -1)
           mkdir -p out
           (cd "$(dirname "$app")" && zip -qry "$GITHUB_WORKSPACE/cloud/out/excerpts-cloud-simulator.app.zip" "$(basename "$app")")
@@ -101,11 +107,16 @@ jobs:
 
       - name: Build for iPhone (unsigned)
         run: |
-          set -o pipefail
-          xcodebuild -workspace "${{ steps.xc.outputs.workspace }}" -scheme "${{ steps.xc.outputs.scheme }}" \
+          if ! xcodebuild -workspace "${{ steps.xc.outputs.workspace }}" -scheme "${{ steps.xc.outputs.scheme }}" \
             -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
-            -derivedDataPath build/device CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" \
-            build | tail -200
+            -derivedDataPath build/device ARCHS=arm64 \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" build > build-device.log 2>&1; then
+            echo "::error::Device build failed — error lines follow"
+            grep -nE "error:|BUILD FAILED|The following build commands failed" build-device.log | head -80
+            grep -nE -B3 -A12 "^\s*(error|fatal error):|: error:" build-device.log | head -200
+            exit 1
+          fi
+          tail -5 build-device.log
           app=$(ls -d build/device/Build/Products/Release-iphoneos/*.app | head -1)
           rm -rf Payload && mkdir Payload && cp -R "$app" Payload/
           zip -qry out/excerpts-cloud-unsigned.ipa Payload
