@@ -38,8 +38,10 @@ tap_class() {    # tap_class android.widget.EditText
   echo "tap <$1> at $xy"
   adb shell input tap $xy
 }
-shot() {  # screenshot → $OUT/<name>.png
-  adb shell screencap -p /sdcard/shot.png > /dev/null 2>&1 && adb pull /sdcard/shot.png "$OUT/$1.png" > /dev/null 2>&1 || echo "(screenshot $1 failed)"
+shot() {  # screenshot → $OUT/<name>.png (exec-out first; /data/local/tmp as the fallback)
+  if ! adb exec-out screencap -p > "$OUT/$1.png" 2>/dev/null || [ ! -s "$OUT/$1.png" ]; then
+    adb shell screencap -p /data/local/tmp/shot.png && adb pull /data/local/tmp/shot.png "$OUT/$1.png" > /dev/null || echo "(screenshot $1 failed)"
+  fi
 }
 alive() { [ -n "$(adb shell pidof "$PKG" 2>/dev/null | tr -d '\r')" ]; }
 
@@ -80,12 +82,16 @@ if alive; then
       adb shell input keyevent KEYCODE_ENTER; sleep 2     # returnKeyType=done → saves the name
       tap_text "Save name" && sleep 2
     fi
-    if ! tap_text "Skip for now"; then
+    # Cloud: "Continue without a lock" (1.2.0+) or "Skip for now"; offline: fingerprint is required, so we stop here.
+    if ! tap_text "Continue without a lock" && ! tap_text "Skip for now"; then
       adb shell input swipe 540 1700 540 500 300; sleep 1
-      tap_text "Skip for now" || true
+      tap_text "Continue without a lock" || tap_text "Skip for now" || true
     fi
-    sleep 5
+    sleep 4
     # Home asks for notification permission the first time (daily prompts); allow it.
+    if tap_text "Allow"; then sleep 3; fi
+    # Cloud 1.2.0+: the Free / Plus sheet comes before the dashboard.
+    if tap_text "Continue with Free"; then sleep 4; fi
     if tap_text "Allow"; then sleep 3; fi
     shot screen-3-home
   else
