@@ -110,6 +110,14 @@ jobs:
           cp android/app/build/outputs/apk/release/*.apk out/excerpts-cloud-release.apk
           ls -la out
 
+      - name: Package the source code (Expo project + generated Android Studio project)
+        run: |
+          # The Expo / React Native project exactly as committed (what you edit).
+          git archive --format=zip --prefix=excerpts-cloud/ -o out/excerpts-cloud-source.zip HEAD:cloud
+          # The native Android project that prebuild generated (open in Android Studio).
+          zip -qry out/excerpts-cloud-android-project.zip android -x 'android/build/*' 'android/app/build/*' 'android/.gradle/*' 'android/app/.cxx/*'
+          ls -la out
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
@@ -127,7 +135,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           gh release delete cloud-latest --yes --cleanup-tag || true
-          gh release create cloud-latest out/excerpts-cloud-release.apk \
+          gh release create cloud-latest out/excerpts-cloud-release.apk out/excerpts-cloud-source.zip out/excerpts-cloud-android-project.zip \
             --title "Excerpts Cloud ${{ github.sha }}" \
-            --notes "Excerpts Cloud edition (sign-in + background sync) built by GitHub Actions from commit ${{ github.sha }}." \
+            --notes "Excerpts Cloud edition (sign-in + background sync) built by GitHub Actions from commit ${{ github.sha }}. **excerpts-cloud-release.apk** installs on Android; **excerpts-cloud-source.zip** is the Expo / React Native source; **excerpts-cloud-android-project.zip** is the generated Android Studio project. The iOS build is under the cloud-ios-latest release." \
             --latest=false

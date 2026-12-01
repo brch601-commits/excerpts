@@ -1,0 +1,136 @@
+name: iOS app (Cloud)
+
+# Builds Excerpts Cloud for iPhone on a macOS runner:
+#   - excerpts-cloud-simulator.app.zip   runs in the iOS Simulator on a Mac
+#   - excerpts-cloud-unsigned.ipa        the real app, unsigned: sign it with your own
+#                                        Apple ID (AltStore / Sideloadly) or your Apple
+#                                        Developer account (Xcode → Archive, TestFlight)
+#   - excerpts-cloud-ios-project.zip     the generated Xcode project (run `pod install`)
+# No Apple account is needed to build; one is needed to install on a phone.
+# Published at Releases → cloud-ios-latest.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'cloud/**'
+      - '!cloud/**.md'
+      - '!cloud/supabase/**'
+      - '!cloud/tests/**'
+      - '!cloud/tools/**'
+      - '.github/workflows/ios-cloud.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios-cloud
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Prebuild + xcodebuild
+    runs-on: macos-15
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: cloud
+    env:
+      LANG: en_US.UTF-8
+      CI: 1
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install JS dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Resolve cloud configuration
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+          EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+          EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
+        run: |
+          url="$EXPO_PUBLIC_SUPABASE_URL"; key="$EXPO_PUBLIC_SUPABASE_ANON_KEY"
+          if [ -z "$url" ] && [ -n "$SUPABASE_PROJECT_REF" ]; then url="https://$SUPABASE_PROJECT_REF.supabase.co"; fi
+          if [ -z "$key" ] && [ -n "$SUPABASE_ACCESS_TOKEN" ] && [ -n "$SUPABASE_PROJECT_REF" ]; then
+            key=$(curl -sf -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" "https://api.supabase.com/v1/projects/$SUPABASE_PROJECT_REF/api-keys?reveal=true" | jq -r '.[] | select(.name == "anon") | .api_key' || true)
+          fi
+          echo "EXPO_PUBLIC_SUPABASE_URL=$url" >> "$GITHUB_ENV"
+          echo "EXPO_PUBLIC_SUPABASE_ANON_KEY=$key" >> "$GITHUB_ENV"
+          if [ -n "$url" ] && [ -n "$key" ]; then echo "Cloud configured for $url"; else echo "::warning::No Supabase URL / anon key: the app will run offline-only."; fi
+
+      - name: Align native package versions with the Expo SDK
+        run: npx expo install --fix
+
+      - name: Generate the ios/ project (Continuous Native Generation)
+        run: npx expo prebuild --platform ios --clean
+
+      - name: Find the workspace and scheme
+        id: xc
+        run: |
+          ws=$(ls -d ios/*.xcworkspace | head -1)
+          scheme=$(basename "$ws" .xcworkspace)
+          echo "workspace=$ws" >> "$GITHUB_OUTPUT"
+          echo "scheme=$scheme" >> "$GITHUB_OUTPUT"
+          echo "Workspace $ws · scheme $scheme"
+
+      - name: Build for the iOS Simulator
+        run: |
+          set -o pipefail
+          xcodebuild -workspace "${{ steps.xc.outputs.workspace }}" -scheme "${{ steps.xc.outputs.scheme }}" \
+            -configuration Release -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/sim CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            build | tail -200
+          app=$(ls -d build/sim/Build/Products/Release-iphonesimulator/*.app | head -1)
+          mkdir -p out
+          (cd "$(dirname "$app")" && zip -qry "$GITHUB_WORKSPACE/cloud/out/excerpts-cloud-simulator.app.zip" "$(basename "$app")")
+          ls -la out
+
+      - name: Build for iPhone (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild -workspace "${{ steps.xc.outputs.workspace }}" -scheme "${{ steps.xc.outputs.scheme }}" \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build/device CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" \
+            build | tail -200
+          app=$(ls -d build/device/Build/Products/Release-iphoneos/*.app | head -1)
+          rm -rf Payload && mkdir Payload && cp -R "$app" Payload/
+          zip -qry out/excerpts-cloud-unsigned.ipa Payload
+          rm -rf Payload
+          ls -la out
+
+      - name: Package the Xcode project (without Pods / build output)
+        run: |
+          zip -qry out/excerpts-cloud-ios-project.zip ios -x 'ios/Pods/*' 'ios/build/*' '*/DerivedData/*'
+          ls -la out
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: excerpts-cloud-ios
+          path: cloud/out/*
+          retention-days: 30
+
+      - name: Publish to Releases → cloud-ios-latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release delete cloud-ios-latest --yes --cleanup-tag 2>/dev/null || true
+          gh release create cloud-ios-latest out/* \
+            --title "Excerpts Cloud — iOS build (latest)" \
+            --notes "Built from ${GITHUB_SHA::7}. **simulator.app.zip** runs in the iOS Simulator (Xcode on a Mac). **unsigned.ipa** is the real app without a signature: install it with AltStore or Sideloadly using your Apple ID, or sign it with your Apple Developer account for TestFlight / the App Store. **ios-project.zip** is the generated Xcode project (run \`pod install\` in it)."
+          echo "Published: https://github.com/$GH_REPO/releases/tag/cloud-ios-latest"

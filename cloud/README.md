@@ -24,6 +24,27 @@ tasks, notes, journal, budgets, gratitude, My Gratitude Fortress), plus:
 
 It installs side by side with the offline edition (`com.excerpts.cloud` vs `com.excerpts.app`).
 
+- **Lock**: fingerprint, face unlock / Face ID / Touch ID, an Excerpts password, or both
+  (password as fallback). Settings → Security.
+- **Plans**: a Free / Plus sheet right after setup; Plus is **$5 / month**, paid on the hosted
+  checkout with Google Pay, Apple Pay or a card.
+- **Planned vs actual**: each task can carry a planned start time; the day summary and the
+  wrap-up show the planned slot next to when you actually started and finished.
+
+## Builds
+
+| What | Workflow | Where |
+| --- | --- | --- |
+| Android APK + source zips | *Android APK (Cloud)* | Releases → `cloud-latest` |
+| iOS (simulator app, unsigned .ipa, Xcode project) | *iOS app (Cloud)* | Releases → `cloud-ios-latest` |
+
+The iOS build needs no Apple account. Installing it on an iPhone does: sign the `.ipa` with
+your Apple ID through AltStore / Sideloadly (free, 7-day refresh) or, with an Apple Developer
+account ($99 / year), open `excerpts-cloud-ios-project.zip` in Xcode, set your team, and
+Archive → TestFlight / App Store. Note that Apple requires in-app purchase (StoreKit) for
+subscriptions sold through the App Store; the hosted checkout is fine for sideloaded and
+Android builds.
+
 ## Setting it up
 
 Everything server-side is yours: a free Supabase project and a Paystack/Stripe account.
